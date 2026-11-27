@@ -30,9 +30,10 @@ requires-python = ">=3.10,<4.0" # sync with classifiers above
 urls = {Repository = "https://github.com/piskvorky/smart_open"}
 
 [project.optional-dependencies]
-all = ["smart_open[s3,gcs,azure,http,webhdfs,ssh,zst,lz4]"]
+all = ["smart_open[s3,gcs,azure,hf,http,webhdfs,ssh,zst,lz4]"]
 azure = ["azure-storage-blob>=12.7.0", "azure-common", "azure-core"]
 gcs = ["google-cloud-storage>=2.6.0"]
+hf = ["huggingface_hub>=0.23.0"]
 http = ["requests"]
 lz4 = ["lz4"]
 s3 = ["boto3>=1.9.17"]
