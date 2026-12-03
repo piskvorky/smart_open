@@ -869,6 +869,14 @@ class MultipartWriterTest(unittest.TestCase):
             smart_open.s3.open(BUCKET_NAME, WRITE_KEY_NAME, "rb")
 
 
+@pytest.mark.parametrize("uri", ["s3://", "s3://mybucket", "s3://myid:mysecret@mybucket"])
+def test_open_without_key(uri):
+    """Does opening a URI without a key raise a clear ValueError that hides credentials?"""
+    with pytest.raises(ValueError, match="expected bucket/key") as excinfo:
+        smart_open.open(uri)
+    assert "mysecret" not in str(excinfo.value)
+
+
 @mock_s3
 @pytest.mark.parametrize("multipart_upload", [True, False])
 @pytest.mark.parametrize(
