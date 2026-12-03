@@ -171,6 +171,18 @@ class ParseUriTest(unittest.TestCase):
         assert parsed_uri.access_id is None
         assert parsed_uri.access_secret is None
 
+    def test_s3_uri_without_key(self):
+        """An S3 URI without a key raises a clear ValueError."""
+        for uri in ("s3://mybucket", "s3://"):
+            with self.subTest(uri=uri), pytest.raises(ValueError, match="no key was found"):
+                smart_open_lib._parse_uri(uri)  # test reaches into private state
+
+    def test_s3_uri_without_key_hides_credentials(self):
+        """The error for an S3 URI without a key does not leak credentials from the URI."""
+        with pytest.raises(ValueError, match="no key was found") as excinfo:
+            smart_open_lib._parse_uri("s3://myid:mysecret@mybucket")  # test reaches into private state
+        assert "mysecret" not in str(excinfo.value)
+
     def test_s3_uri_contains_slash(self):
         """S3 uri contains slash."""
         parsed_uri = smart_open_lib._parse_uri("s3://mybucket/mydir/mykey")  # test reaches into private state
