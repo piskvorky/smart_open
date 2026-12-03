@@ -322,6 +322,8 @@ class Reader(io.BufferedIOBase):
             new_position = self._position + offset
         else:
             new_position = self._size + offset
+        # never before the start, like the S3 and HTTP readers
+        new_position = smart_open.utils.clamp(new_position)
 
         # Check if we can satisfy the seek from buffer (forward seek within buffered data)
         if new_position > self._position and new_position - self._position <= len(self._current_part):

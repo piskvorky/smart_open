@@ -220,6 +220,9 @@ def parse_uri(uri_as_string: str) -> _S3Uri:
                 access_id, access_secret = maybe_id, maybe_secret
                 uri = rest
 
+    if "/" not in uri:
+        msg = f"expected bucket/key, got {uri!r}"
+        raise ValueError(msg)
     bucket_id, key_id = uri.split("/", 1)
 
     #
