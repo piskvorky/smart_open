@@ -1,3 +1,9 @@
+# 10.0.2, 2026-12-03
+
+- Bump softprops/action-gh-release from 3.0.3 to 3.0.4 in the github-actions group (PR [#1021](https://github.com/piskvorky/smart_open/pull/1021), [@dependabot[bot]](https://github.com/apps/dependabot))
+- [s3] Raise a clear ValueError for S3 URIs without a key (PR [#1022](https://github.com/piskvorky/smart_open/pull/1022), [@Aaroh-Mystogan](https://github.com/Aaroh-Mystogan))
+- [azure] Clamp seeks before the start of the blob to position 0 (PR [#1023](https://github.com/piskvorky/smart_open/pull/1023), [@kevincommits](https://github.com/kevincommits))
+
 # 10.0.1, 2026-11-27
 
 - [ssh] Pin the host key accepted under StrictHostKeyChecking no or accept-new for the rest of the process (PR [#1015](https://github.com/piskvorky/smart_open/pull/1015), [@ddelange](https://github.com/ddelange))
