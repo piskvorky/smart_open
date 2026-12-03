@@ -220,6 +220,9 @@ def parse_uri(uri_as_string: str) -> _S3Uri:
                 access_id, access_secret = maybe_id, maybe_secret
                 uri = rest
 
+    if "/" not in uri:
+        msg = f"invalid S3 URI: expected s3://bucket/key, but no key was found after bucket {uri!r}"
+        raise ValueError(msg)
     bucket_id, key_id = uri.split("/", 1)
 
     #
