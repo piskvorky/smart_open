@@ -1227,3 +1227,16 @@ def test_read_all_position(buffer_size, prefix_size, method, size):
         assert fin.tell() == expected.tell()
         assert fin.read() == b""
         assert fin.tell() == expected.tell()
+
+
+@pytest.mark.parametrize(("offset", "whence"), [(-20, io.SEEK_END), (-3, io.SEEK_CUR)])
+def test_seek_before_start(offset, whence):
+    """Clamp seeks before the start of the blob to position 0, like BytesIO and the S3 and HTTP readers."""
+    content = b"0123456789"
+    client = FakeBlobServiceClient("https://account.blob.core.windows.net")
+    client.create_container("container").upload_blob("blob", content)
+    expected = io.BytesIO(content)
+    with smart_open.open("azure://container/blob", "rb", transport_params={"client": client}) as fin:
+        assert fin.seek(offset, whence) == expected.seek(offset, whence)
+        assert fin.tell() == expected.tell()
+        assert fin.read(4) == expected.read(4)
