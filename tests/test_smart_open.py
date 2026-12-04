@@ -518,6 +518,15 @@ class ParseUriTest(unittest.TestCase):
         assert parsed_uri.container_id == "mycontainer"
         assert parsed_uri.blob_id == "mydir/myblob"
 
+    def test_azure_blob_uri_contains_question_mark(self):
+        """Azure blob uri contains question mark."""
+        parsed_uri = smart_open_lib._parse_uri(
+            "azure://mycontainer/mydir/myblob?param"
+        )  # test reaches into private state
+        assert parsed_uri.scheme == "azure"
+        assert parsed_uri.container_id == "mycontainer"
+        assert parsed_uri.blob_id == "mydir/myblob?param"
+
     def test_pathlib_monkeypatch(self):
         """Pathlib monkeypatch."""
         from smart_open.smart_open_lib import pathlib
