@@ -1240,3 +1240,18 @@ def test_seek_before_start(offset, whence):
         assert fin.seek(offset, whence) == expected.seek(offset, whence)
         assert fin.tell() == expected.tell()
         assert fin.read(4) == expected.read(4)
+
+
+@pytest.mark.parametrize(("offset", "whence"), [(20, io.SEEK_SET), (15, io.SEEK_CUR), (10, io.SEEK_END)])
+def test_seek_past_end(offset, whence):
+    """Clamp seeks past the end of the blob to its size, like the S3 and HTTP readers."""
+    content = b"0123456789"
+    client = FakeBlobServiceClient("https://account.blob.core.windows.net")
+    client.create_container("container").upload_blob("blob", content)
+    with smart_open.open("azure://container/blob", "rb", transport_params={"client": client}) as fin:
+        assert fin.seek(offset, whence) == len(content)
+        assert fin.tell() == len(content)
+        assert fin.read() == b""
+        assert fin.tell() == len(content)
+        assert fin.seek(-3, io.SEEK_CUR) == len(content) - 3
+        assert fin.read() == b"789"
