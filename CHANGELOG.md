@@ -1,3 +1,8 @@
+# 10.0.3, 2026-12-04
+
+- [azure] Clamp seeks past the end of the blob to its size (PR [#1024](https://github.com/piskvorky/smart_open/pull/1024), [@kevincommits](https://github.com/kevincommits))
+- [azure] Keep question marks in blob names when parsing URIs (PR [#1025](https://github.com/piskvorky/smart_open/pull/1025), [@kevincommits](https://github.com/kevincommits))
+
 # 10.0.2, 2026-12-03
 
 - Bump softprops/action-gh-release from 3.0.3 to 3.0.4 in the github-actions group (PR [#1021](https://github.com/piskvorky/smart_open/pull/1021), [@dependabot[bot]](https://github.com/apps/dependabot))
