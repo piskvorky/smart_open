@@ -932,14 +932,17 @@ def test_multipart_writer_failed_terminate_never_completes():
     fout = smart_open.s3.MultipartWriter(BUCKET_NAME, WRITE_KEY_NAME)
     abort_error = botocore.exceptions.EndpointConnectionError(endpoint_url="https://s3")
     client = fout._client  # test reaches into private state
+    upload_id = fout._upload_id  # test reaches into private state
     with (  # noqa: PT012  # multi-statement pytest.raises body
-        mock.patch.object(client, "abort_multipart_upload", side_effect=abort_error),
+        mock.patch.object(client, "abort_multipart_upload", side_effect=abort_error) as abort,
         pytest.raises(botocore.exceptions.EndpointConnectionError),
         fout,
     ):
         fout.write(b"partial")
         msg = "write failed"
         raise ValueError(msg)
+
+    abort.assert_called_once_with(Bucket=BUCKET_NAME, Key=WRITE_KEY_NAME, UploadId=upload_id)
 
     # what io.IOBase.__del__ does when the writer is garbage collected
     fout.close()
