@@ -6,8 +6,10 @@
 #
 import functools
 import gzip
+import http.server
 import io
 import re
+import threading
 import unittest
 
 import pytest
@@ -267,6 +269,81 @@ def test_gzip_encoding_explicit_request():
     reader.seek(0)
     partial = reader.read(2) + reader.read(1000)
     assert partial == BYTES
+
+
+@pytest.fixture
+def gzip_server():
+    """Serve BYTES over a real socket, gzipped whenever the client accepts gzip.
+
+    The responses mock hands out bodies that are already decoded, so it cannot
+    show whether reads undo the Content-Encoding.
+    """
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path.endswith(".gz"):  # a stored .gz file, labelled like Apache's AddEncoding does
+                body, encoded = GZIPPED_BYTES, True
+            else:
+                body, encoded = BYTES, "gzip" in self.headers.get("Accept-Encoding", "")
+                if encoded:
+                    body = GZIPPED_BYTES
+                    if "Range" in self.headers:  # ranges of a gzipped body count gzipped bytes
+                        self.send_error(400)
+                        return
+            self.send_response(200)
+            if encoded:
+                self.send_header("Content-Encoding", "gzip")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{server.server_port}/file.txt"
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.mark.parametrize("headers", [{"Accept-Encoding": "gzip"}, {"Authorization": "Bearer token"}, {}])
+@pytest.mark.parametrize("buffer_size", [1, smart_open.http.DEFAULT_BUFFER_SIZE])
+def test_content_encoding_is_decoded(gzip_server, headers, buffer_size):
+    """Custom headers drop Accept-Encoding: identity, so the server may gzip the body, which reads must undo."""
+    transport_params = {"headers": headers, "buffer_size": buffer_size}
+    with smart_open.open(gzip_server, "rb", transport_params=transport_params) as fin:
+        assert fin.read() == BYTES
+    with smart_open.open(gzip_server, "rb", transport_params=transport_params) as fin:
+        assert fin.read(2) + fin.read(10) + fin.read() == BYTES
+        assert fin.tell() == len(BYTES)
+    with smart_open.open(gzip_server, "rb", transport_params=transport_params) as fin:
+        assert b"".join(fin) == BYTES
+
+
+def test_stored_gz_file_is_decompressed_once(gzip_server):
+    """A .gz file sent with Content-Encoding: gzip in answer to Accept-Encoding: identity is the file itself."""
+    url = gzip_server.replace(".txt", ".gz")
+    with smart_open.open(url, "rb") as fin:
+        assert fin.read() == BYTES
+    with smart_open.open(url, "rb", compression="disable") as fin:
+        assert fin.read() == GZIPPED_BYTES
+
+
+def test_seek_within_encoded_body_raises(gzip_server):
+    """Byte ranges and Content-Length count encoded bytes, so only a seek to the start can be served."""
+    with smart_open.http.SeekableBufferedInputBase(
+        gzip_server, headers={"Accept-Encoding": "gzip"}
+    ) as reader:
+        assert reader.read(5) == BYTES[:5]
+        with pytest.raises(io.UnsupportedOperation, match="Content-Encoding"):
+            reader.seek(3)  # a seek forward within the buffer needs no request, so seek back
+        with pytest.raises(io.UnsupportedOperation, match="unknown length"):
+            reader.seek(-1, smart_open.constants.WHENCE_END)
+        assert reader.read(5) == BYTES[5:10]
+        assert reader.seek(0) == 0
+        assert reader.read() == BYTES
 
 
 @responses.activate

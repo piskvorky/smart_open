@@ -13,7 +13,7 @@ import logging
 import posixpath
 import re
 import urllib.parse
-from typing import TYPE_CHECKING, TypedDict
+from typing import IO, TYPE_CHECKING, Any, TypedDict, cast
 
 try:
     import requests
@@ -54,6 +54,39 @@ def _content_length(response: requests.Response) -> int:
     """Return the Content-Length, or -1 when it is missing or malformed, which urllib3 also reads as unknown."""
     value = response.headers.get("Content-Length", "")
     return int(value) if value.isdecimal() else -1
+
+
+def _is_encoded(response: requests.Response) -> bool:
+    """Return True if reads should undo the Content-Encoding of the body, so its bytes differ from the resource's.
+
+    A server that sends a Content-Encoding in answer to ``Accept-Encoding: identity``
+    hands over the stored file as is (e.g. a .gz file labelled as gzip), so that body
+    is read as sent, as is a ``raw`` that is not a urllib3 response.
+    """
+    if not hasattr(response.raw, "stream"):  # like requests' iter_content
+        return False
+    if response.headers.get("Content-Encoding", "identity").strip().lower() in ("", "identity"):
+        return False
+    request_headers = response.request.headers if response.request is not None else {}
+    # http.client sends identity when requests sends no Accept-Encoding
+    accept_encoding = request_headers.get("Accept-Encoding") or "identity"
+    return accept_encoding.strip().lower() != "identity"
+
+
+class _DecodedBody:
+    """Read the body of a streamed response with its Content-Encoding (e.g. gzip) undone, like iter_content does."""
+
+    def __init__(self, raw: Any) -> None:
+        self._raw = raw
+
+    def read(self, size: int = -1) -> bytes:
+        if size < 0:
+            return self._raw.read(decode_content=True)
+        data = self._raw.read(size, decode_content=True)
+        # urllib3 1.x returns b"" before the end while the decoder has not produced output yet
+        while not data and not self._raw.closed:
+            data = self._raw.read(size, decode_content=True)
+        return data
 
 
 def _satisfied_range(content_range: str, start: int) -> tuple[int, int | None] | None:
@@ -227,16 +260,22 @@ class BufferedInputBase(io.BufferedIOBase):
     def _fill(self) -> int:
         assert self._read_buffer is not None  # noqa: S101  # only called while reading
         assert self.response is not None  # noqa: S101  # only called while reading
-        filled = self._read_buffer.fill(self.response.raw)
+        filled = self._read_buffer.fill(self._body())
         if not filled and self._next_response():
             return self._fill()
         return filled
 
+    def _body(self) -> IO[bytes]:
+        assert self.response is not None  # noqa: S101  # only called while reading
+        if _is_encoded(self.response):
+            return cast("IO[bytes]", _DecodedBody(self.response.raw))
+        return self.response.raw
+
     def _read_rest(self) -> bytes:
         assert self.response is not None  # noqa: S101  # only called while reading
-        parts = [self.response.raw.read()]
+        parts = [self._body().read()]
         while self._next_response():
-            parts.append(self.response.raw.read())
+            parts.append(self._body().read())
         return b"".join(parts)
 
     def _next_response(self) -> bool:
@@ -348,7 +387,12 @@ class SeekableBufferedInputBase(BufferedInputBase):
     ) -> None:
         super().__init__(url, mode, buffer_size, kerberos, user, password, cert, headers, session, timeout)
         assert self.response is not None  # noqa: S101  # set by super().__init__
-        self.content_length = _content_length(self.response)
+        #
+        # The Content-Length and byte ranges of an encoded (e.g. gzip) body count
+        # encoded bytes, not the decoded bytes that reads return.
+        #
+        self._encoded = _is_encoded(self.response)
+        self.content_length = -1 if self._encoded else _content_length(self.response)
         #
         # We assume the HTTP stream is seekable unless the server explicitly
         # tells us it isn't.  It's better to err on the side of "seekable"
@@ -420,6 +464,9 @@ class SeekableBufferedInputBase(BufferedInputBase):
             self._current_pos = new_pos
             return self._current_pos
 
+        if new_pos and self._encoded:
+            msg = "cannot seek within a response with a Content-Encoding, send Accept-Encoding: identity to seek"
+            raise io.UnsupportedOperation(msg)
         logger.debug("http seeking from current_pos: %d to new_pos: %d", self._current_pos, new_pos)
 
         self._close_response()
@@ -427,7 +474,7 @@ class SeekableBufferedInputBase(BufferedInputBase):
 
         if new_pos != self.content_length:
             self._failed = True  # until the range request succeeds
-            self.response = self._range_response(new_pos)
+            self.response = self._range_response(new_pos, ranged=not self._encoded)
         self._failed = False
 
         self._current_pos = new_pos
@@ -446,9 +493,9 @@ class SeekableBufferedInputBase(BufferedInputBase):
         """Unsupported."""
         raise io.UnsupportedOperation
 
-    def _range_response(self, start_pos: int) -> requests.Response | None:
+    def _range_response(self, start_pos: int, *, ranged: bool = True) -> requests.Response | None:
         self._partial = None
-        response = self._partial_request(start_pos)
+        response = self._partial_request(start_pos if ranged else None)  # an encoded body restarts whole
         if start_pos and response.status_code == requests.codes.ok:
             response.close()
             if 0 <= _content_length(response) <= start_pos:
