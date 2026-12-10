@@ -132,7 +132,12 @@ class BufferedInputBase(io.BufferedIOBase):
         self._uri = uri
 
         payload = {"op": "OPEN", "offset": 0}
-        self._response = requests.get(self._uri, params=payload, stream=True)  # noqa: S113  # WebHDFS server-side timeouts apply
+        self._response = requests.get(  # noqa: S113  # WebHDFS server-side timeouts apply
+            self._uri,
+            params=payload,
+            headers={"Accept-Encoding": "identity"},  # the file as stored, as in smart_open.http
+            stream=True,
+        )
         if self._response.status_code != httplib.OK:
             raise WebHdfsException.from_response(self._response)
         self._response.raw.auto_close = False  # else urllib3 closes at EOF and BufferedReader raises

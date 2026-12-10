@@ -193,12 +193,12 @@ FUNCTIONS
                 If a string, path to ssl client cert file (``.pem``).
                 If a tuple, ``('cert', 'key')``.
             headers:
-                Any headers to send in the request. If ``None``, the default headers
-                are sent: ``{'Accept-Encoding': 'identity'}``. To use no headers at all,
-                set this variable to an empty dict, ``{}``. Range requests, from seeks and from reads
-                past a range the server cut short, send ``If-Match`` or ``If-Unmodified-Since`` for
-                the version first read, so they fail with 412 when it changed; send
-                ``{'Accept-Encoding': 'identity', 'If-Match': '*'}`` to read regardless.
+                Headers to send in the request, over the default ``{'Accept-Encoding': 'identity'}``,
+                which asks the server for the file as stored. Every read returns the body as sent,
+                so setting ``Accept-Encoding`` yourself can return it compressed. Range requests, from seeks
+                and from reads past a range the server cut short, send ``If-Match`` or ``If-Unmodified-Since``
+                for the version first read, so they fail with 412 when it changed; send ``{'If-Match': '*'}``
+                to read regardless.
             timeout:
                 Request timeout in seconds.
             session:
