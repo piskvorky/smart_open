@@ -926,6 +926,26 @@ def test_multipart_writer_close_after_rejected_write():
 
 
 @mock_s3
+def test_multipart_writer_failed_terminate_never_completes():
+    """Keep a terminated upload from being completed later, even if the abort failed."""
+    _resource("s3").create_bucket(Bucket=BUCKET_NAME).wait_until_exists()
+    fout = smart_open.s3.MultipartWriter(BUCKET_NAME, WRITE_KEY_NAME)
+    fout.write(b"partial")
+    client, upload_id = fout._client, fout._upload_id  # test reaches into private state
+    abort_error = botocore.exceptions.EndpointConnectionError(endpoint_url="https://s3")
+    with (
+        mock.patch.object(client, "abort_multipart_upload", side_effect=abort_error) as abort,
+        pytest.raises(botocore.exceptions.EndpointConnectionError),
+    ):
+        fout.terminate()
+    abort.assert_called_once_with(Bucket=BUCKET_NAME, Key=WRITE_KEY_NAME, UploadId=upload_id)
+
+    fout.close()  # what io.IOBase.__del__ does when the writer is garbage collected
+    with pytest.raises(OSError, match="The specified key does not exist"):
+        smart_open.s3.open(BUCKET_NAME, WRITE_KEY_NAME, "rb")
+
+
+@mock_s3
 class SinglepartWriterTest(unittest.TestCase):
     """Test writing into s3 files using single part upload."""
 
