@@ -41,6 +41,21 @@ URI_EXAMPLES = ("webhdfs://host:port/path/file",)
 
 MIN_PART_SIZE = 50 * 1024**2  # minimum part size for HDFS multipart uploads
 
+_RESERVED_PARAMS = frozenset({"op", "offset", "overwrite"})
+"""The query parameters smart_open sends itself; the WebHDFS namenode reads parameter names case insensitively."""
+
+
+def _validate_http_uri(uri: str) -> None:
+    """Reject ``..`` segments, which requests resolves out of ``/webhdfs/v1``, and parameters smart_open sets."""
+    split_uri = urllib.parse.urlsplit(uri)
+    if any(segment.partition(";")[0] == ".." for segment in urllib.parse.unquote(split_uri.path).split("/")):
+        msg = f"invalid WebHDFS path (parent directory reference not allowed): {uri!r}"
+        raise ValueError(msg)
+    for key, _ in urllib.parse.parse_qsl(split_uri.query, keep_blank_values=True):
+        if key.lower() in _RESERVED_PARAMS:
+            msg = f"reserved WebHDFS query parameter {key!r} is not allowed in URI"
+            raise ValueError(msg)
+
 
 class _WebHDFSUri(TypedDict):
     scheme: str
@@ -100,11 +115,18 @@ def _convert_to_http_uri(webhdfs_url: str) -> str:
 
     Returns:
         The converted HTTP URL as a string.
+
+    Raises:
+        ValueError: If the URI has both a username and a ``user.name`` query parameter.
     """
     split_uri = urllib.parse.urlsplit(webhdfs_url)
     netloc = split_uri.netloc.rpartition("@")[2]
     query = split_uri.query
     if split_uri.username:
+        for key, _ in urllib.parse.parse_qsl(query, keep_blank_values=True):
+            if key.lower() == "user.name":
+                msg = f"reserved WebHDFS query parameter {key!r} is not allowed in URI with a username"
+                raise ValueError(msg)
         query += (
             ("&" if query else "")
             + "user.name="
@@ -129,6 +151,7 @@ class BufferedInputBase(io.BufferedIOBase):
     _reader: io.BufferedReader | None = None  # so `closed` works if __init__ fails and __del__ runs
 
     def __init__(self, uri: str) -> None:
+        _validate_http_uri(uri)
         self._uri = uri
 
         payload = {"op": "OPEN", "offset": 0}
@@ -209,6 +232,7 @@ class BufferedOutputBase(io.BufferedIOBase):
     name: str
 
     def __init__(self, uri: str, min_part_size: int = MIN_PART_SIZE) -> None:
+        _validate_http_uri(uri)
         self._uri = uri
         self.min_part_size = min_part_size
         # creating empty file first
