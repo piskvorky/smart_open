@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, TypedDict
 
 try:
     import requests
+    from requests.structures import CaseInsensitiveDict
 except ImportError:
     MISSING_DEPS = True
 
@@ -40,7 +41,7 @@ class _HTTPUri(TypedDict):
 
 
 _HEADERS = {"Accept-Encoding": "identity"}
-"""The headers we send with every HTTP request, under any headers the caller passes.
+"""The headers we send with every HTTP request, unless the caller passes a header of the same name.
 
 They ask the server for the file as stored: decompression happens at the filename layer
 (the ``compression`` parameter), never in the transport.
@@ -107,15 +108,17 @@ def open(  # noqa: PLR0913  # legacy public API; refactor in a dedicated PR
         password: The password for authenticating over HTTP.
         cert: If a string, path to ssl client cert file (``.pem``).
             If a tuple, ``('cert', 'key')``.
-        headers: Headers to send in the request, over the default ``{'Accept-Encoding': 'identity'}``,
-            which asks the server for the file as stored. Every read returns the body as sent,
+        headers: Headers to send in the request, in addition to the default
+            ``{'Accept-Encoding': 'identity'}``, which asks the server for the file as stored.
+            A header you pass replaces the default of the same name. Every read returns the body as sent,
             so setting ``Accept-Encoding`` yourself can return it compressed. Range requests, from seeks
             and from reads past a range the server cut short, send ``If-Match`` or ``If-Unmodified-Since``
             for the version first read, so they fail with 412 when it changed; send ``{'If-Match': '*'}``
             to read regardless.
         timeout: Request timeout in seconds.
         session: The ``requests.Session`` object to use with HTTP GET requests.
-            Can be used for OAuth2 clients.
+            Can be used for OAuth2 clients. ``headers`` and its default replace session headers
+            of the same name.
         buffer_size: The buffer size to use when performing I/O.
 
     Returns:
@@ -184,8 +187,7 @@ class BufferedInputBase(io.BufferedIOBase):
         self.buffer_size = buffer_size
         self.mode = mode
 
-        # requests matches header names case insensitively and the last one wins, so the caller's do
-        self.headers = {**_HEADERS, **(headers or {})}
+        self.headers = CaseInsensitiveDict({**_HEADERS, **(headers or {})})
 
         self.timeout = timeout
 

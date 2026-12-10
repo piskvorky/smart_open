@@ -147,8 +147,9 @@ class HttpTest(unittest.TestCase):
     def test_headers(self):
         """Does the top-level http.open function handle headers correctly?"""
         responses.add_callback(responses.GET, URL, callback=request_callback)
-        reader = smart_open.http.open(URL, "rb", headers={"Foo": "bar"})
+        reader = smart_open.http.open(URL, "rb", headers={"Foo": "bar", "accept-encoding": "gzip"})
         assert reader.headers["Foo"] == "bar"
+        assert reader.headers["Accept-Encoding"] == "gzip"
 
     @responses.activate
     def test_https_seek_start(self):
@@ -229,7 +230,7 @@ def test_seek_implicitly_disabled():
 
 
 @pytest.fixture
-def compressing_server():
+def compressing_server(monkeypatch):
     """Serve BYTES on a real socket, gzipped whenever the client accepts gzip, like nginx with ``gzip on``.
 
     The responses mock decodes bodies itself, so it cannot show which bytes a reader returns.
@@ -249,6 +250,7 @@ def compressing_server():
         def log_message(self, *args):
             pass
 
+    monkeypatch.setenv("no_proxy", "127.0.0.1")  # a proxy from the environment cannot reach this server
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield f"127.0.0.1:{server.server_port}"
@@ -575,6 +577,23 @@ def test_seek_requires_same_version(version, precondition):
         pytest.raises(requests.HTTPError, match=r"412.*send If-Match: \* to read regardless"),
     ):
         reader.seek(10)
+
+
+@responses.activate
+def test_if_match_star_reads_regardless():
+    """If-Match: * replaces the version precondition, and the range request still asks for the file as stored."""
+
+    def callback(request):
+        if "range" not in request.headers:
+            return 200, {"ETag": '"v1"'}, BYTES
+        if request.headers.get("If-Match") != "*" or request.headers.get("Accept-Encoding") != "identity":
+            return 412, {}, b""
+        return request_callback(request)
+
+    responses.add_callback(responses.GET, URL, callback=callback)
+    with smart_open.http.SeekableBufferedInputBase(URL, headers={"If-Match": "*"}) as reader:
+        reader.seek(10)
+        assert reader.read() == BYTES[10:]
 
 
 @pytest.mark.parametrize(

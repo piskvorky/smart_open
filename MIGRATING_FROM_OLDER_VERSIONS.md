@@ -61,11 +61,12 @@ Tracked in [#987](https://github.com/piskvorky/smart_open/pull/987) and [#988](h
 Range requests, from `seek()` and from reads that continue a range the server cut short, now send `If-Match` with the strong ETag of the first response, or `If-Unmodified-Since` with its Last-Modified.
 A resource replaced in between now fails with `requests.HTTPError` (412) instead of mixing bytes of both versions.
 Servers that hand out different strong ETags for the same bytes, for example inode based ETags behind a load balancer, fail the same way.
-To read regardless, send `If-Match: *`:
+To read regardless, send `If-Match: *`.
+Up to v10.0.3, `headers` replaced the default headers, so keep `Accept-Encoding: identity` there as well:
 
 ```diff
 - fin = smart_open.open(url, 'rb')
-+ fin = smart_open.open(url, 'rb', transport_params={'headers': {'If-Match': '*'}})
++ fin = smart_open.open(url, 'rb', transport_params={'headers': {'Accept-Encoding': 'identity', 'If-Match': '*'}})
 ```
 
 ## HTTP seeks and reads raise instead of returning wrong bytes

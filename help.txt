@@ -193,8 +193,9 @@ FUNCTIONS
                 If a string, path to ssl client cert file (``.pem``).
                 If a tuple, ``('cert', 'key')``.
             headers:
-                Headers to send in the request, over the default ``{'Accept-Encoding': 'identity'}``,
-                which asks the server for the file as stored. Every read returns the body as sent,
+                Headers to send in the request, in addition to the default
+                ``{'Accept-Encoding': 'identity'}``, which asks the server for the file as stored.
+                A header you pass replaces the default of the same name. Every read returns the body as sent,
                 so setting ``Accept-Encoding`` yourself can return it compressed. Range requests, from seeks
                 and from reads past a range the server cut short, send ``If-Match`` or ``If-Unmodified-Since``
                 for the version first read, so they fail with 412 when it changed; send ``{'If-Match': '*'}``
@@ -203,7 +204,8 @@ FUNCTIONS
                 Request timeout in seconds.
             session:
                 The ``requests.Session`` object to use with HTTP GET requests.
-                Can be used for OAuth2 clients.
+                Can be used for OAuth2 clients. ``headers`` and its default replace session headers
+                of the same name.
             buffer_size:
                 The buffer size to use when performing I/O.
 
