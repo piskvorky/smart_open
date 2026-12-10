@@ -17,7 +17,6 @@ import http.client as httplib
 import io
 import logging
 import posixpath
-import re
 import urllib.parse
 from typing import TYPE_CHECKING, Any, TypedDict
 
@@ -42,24 +41,18 @@ URI_EXAMPLES = ("webhdfs://host:port/path/file",)
 
 MIN_PART_SIZE = 50 * 1024**2  # minimum part size for HDFS multipart uploads
 
-_PATH_SEP_RE = re.compile(r"[/\\]")
-_READ_RESERVED_PARAMS = frozenset({"op", "offset"})
-_WRITE_RESERVED_PARAMS = frozenset({"op", "overwrite"})
+_RESERVED_PARAMS = frozenset({"op", "offset", "overwrite"})
+"""The query parameters smart_open sends itself; the WebHDFS namenode reads parameter names case insensitively."""
 
 
-def _validate_webhdfs_path(path: str) -> None:
-    """Reject parent-directory segments that could escape the ``/webhdfs/v1`` prefix."""
-    decoded = urllib.parse.unquote(path)
-    for segment in _PATH_SEP_RE.split(decoded):
-        if segment.split(";", 1)[0] == "..":
-            msg = f"invalid WebHDFS path (parent directory reference not allowed): {path!r}"
-            raise ValueError(msg)
-
-
-def _validate_query_params(query: str, forbidden: frozenset[str]) -> None:
-    """Reject query parameters that conflict with parameters controlled by smart_open."""
-    for key, _ in urllib.parse.parse_qsl(query, keep_blank_values=True):
-        if key.lower() in forbidden:
+def _validate_http_uri(uri: str) -> None:
+    """Reject ``..`` segments, which requests resolves out of ``/webhdfs/v1``, and parameters smart_open sets."""
+    split_uri = urllib.parse.urlsplit(uri)
+    if any(segment.partition(";")[0] == ".." for segment in urllib.parse.unquote(split_uri.path).split("/")):
+        msg = f"invalid WebHDFS path (parent directory reference not allowed): {uri!r}"
+        raise ValueError(msg)
+    for key, _ in urllib.parse.parse_qsl(split_uri.query, keep_blank_values=True):
+        if key.lower() in _RESERVED_PARAMS:
             msg = f"reserved WebHDFS query parameter {key!r} is not allowed in URI"
             raise ValueError(msg)
 
@@ -122,16 +115,18 @@ def _convert_to_http_uri(webhdfs_url: str) -> str:
 
     Returns:
         The converted HTTP URL as a string.
+
+    Raises:
+        ValueError: If the URI has both a username and a ``user.name`` query parameter.
     """
     split_uri = urllib.parse.urlsplit(webhdfs_url)
-    _validate_webhdfs_path(split_uri.path)
-
-    forbidden = frozenset({"op", "user.name"}) if split_uri.username else frozenset({"op"})
-    _validate_query_params(split_uri.query, forbidden)
-
     netloc = split_uri.netloc.rpartition("@")[2]
     query = split_uri.query
     if split_uri.username:
+        for key, _ in urllib.parse.parse_qsl(query, keep_blank_values=True):
+            if key.lower() == "user.name":
+                msg = f"reserved WebHDFS query parameter {key!r} is not allowed in URI with a username"
+                raise ValueError(msg)
         query += (
             ("&" if query else "")
             + "user.name="
@@ -156,9 +151,7 @@ class BufferedInputBase(io.BufferedIOBase):
     _reader: io.BufferedReader | None = None  # so `closed` works if __init__ fails and __del__ runs
 
     def __init__(self, uri: str) -> None:
-        split_uri = urllib.parse.urlsplit(uri)
-        _validate_webhdfs_path(split_uri.path)
-        _validate_query_params(split_uri.query, _READ_RESERVED_PARAMS)
+        _validate_http_uri(uri)
         self._uri = uri
 
         payload = {"op": "OPEN", "offset": 0}
@@ -234,9 +227,7 @@ class BufferedOutputBase(io.BufferedIOBase):
     name: str
 
     def __init__(self, uri: str, min_part_size: int = MIN_PART_SIZE) -> None:
-        split_uri = urllib.parse.urlsplit(uri)
-        _validate_webhdfs_path(split_uri.path)
-        _validate_query_params(split_uri.query, _WRITE_RESERVED_PARAMS)
+        _validate_http_uri(uri)
         self._uri = uri
         self.min_part_size = min_part_size
         # creating empty file first
