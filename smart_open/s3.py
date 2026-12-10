@@ -1174,12 +1174,13 @@ class MultipartWriter(io.BufferedIOBase):
         if upload_id is None:
             return
         logger.debug("%s: terminating multipart upload", self)
+        # Cleared first: if the abort fails, close() (e.g. from __del__) must not complete the upload
+        self._upload_id = None
         self._client.abort_multipart_upload(
             Bucket=self._bucket,
             Key=self._key,
             UploadId=upload_id,
         )
-        self._upload_id = None
         logger.debug("%s: terminated multipart upload", self)
 
     def to_boto3(self, resource: Any) -> Any:
