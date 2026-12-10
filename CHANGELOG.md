@@ -1,3 +1,9 @@
+# 10.0.4, 2026-12-10
+
+- [http] Keep identity encoding under custom headers, and send it from webhdfs too (PR [#1030](https://github.com/piskvorky/smart_open/pull/1030), [@ddelange](https://github.com/ddelange))
+- [webhdfs] Reject parent-directory traversal and reserved query parameters in URIs (PR [#1026](https://github.com/piskvorky/smart_open/pull/1026), [@amirulian](https://github.com/amirulian))
+- [s3] Never complete a terminated multipart upload when the abort fails (PR [#1028](https://github.com/piskvorky/smart_open/pull/1028), [@AgustinRamiroDiaz](https://github.com/AgustinRamiroDiaz))
+
 # 10.0.3, 2026-12-04
 
 - [azure] Clamp seeks past the end of the blob to its size (PR [#1024](https://github.com/piskvorky/smart_open/pull/1024), [@kevincommits](https://github.com/kevincommits))
