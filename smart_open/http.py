@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, TypedDict
 
 try:
     import requests
+    from requests.structures import CaseInsensitiveDict
 except ImportError:
     MISSING_DEPS = True
 
@@ -40,11 +41,10 @@ class _HTTPUri(TypedDict):
 
 
 _HEADERS = {"Accept-Encoding": "identity"}
-"""The headers we send to the server with every HTTP request.
+"""The headers we send with every HTTP request, unless the caller passes a header of the same name.
 
-For now, we ask the server to send us the files as they are.
-Sometimes, servers compress the file for more efficient transfer, in which case
-the client (us) has to decompress them with the appropriate algorithm.
+They ask the server for the file as stored: decompression happens at the filename layer
+(the ``compression`` parameter), never in the transport.
 """
 
 _CONTENT_RANGE = re.compile(r"bytes (\d+)-(\d+)/(\d+|\*)")
@@ -108,15 +108,17 @@ def open(  # noqa: PLR0913  # legacy public API; refactor in a dedicated PR
         password: The password for authenticating over HTTP.
         cert: If a string, path to ssl client cert file (``.pem``).
             If a tuple, ``('cert', 'key')``.
-        headers: Any headers to send in the request. If ``None``, the default headers
-            are sent: ``{'Accept-Encoding': 'identity'}``. To use no headers at all,
-            set this variable to an empty dict, ``{}``. Range requests, from seeks and from reads
-            past a range the server cut short, send ``If-Match`` or ``If-Unmodified-Since`` for
-            the version first read, so they fail with 412 when it changed; send
-            ``{'Accept-Encoding': 'identity', 'If-Match': '*'}`` to read regardless.
+        headers: Headers to send in the request, in addition to the default
+            ``{'Accept-Encoding': 'identity'}``, which asks the server for the file as stored.
+            A header you pass replaces the default of the same name. Every read returns the body as sent,
+            so setting ``Accept-Encoding`` yourself can return it compressed. Range requests, from seeks
+            and from reads past a range the server cut short, send ``If-Match`` or ``If-Unmodified-Since``
+            for the version first read, so they fail with 412 when it changed; send ``{'If-Match': '*'}``
+            to read regardless.
         timeout: Request timeout in seconds.
         session: The ``requests.Session`` object to use with HTTP GET requests.
-            Can be used for OAuth2 clients.
+            Can be used for OAuth2 clients. ``headers`` and its default replace session headers
+            of the same name.
         buffer_size: The buffer size to use when performing I/O.
 
     Returns:
@@ -185,10 +187,7 @@ class BufferedInputBase(io.BufferedIOBase):
         self.buffer_size = buffer_size
         self.mode = mode
 
-        if headers is None:
-            self.headers = _HEADERS.copy()
-        else:
-            self.headers = headers
+        self.headers = CaseInsensitiveDict({**_HEADERS, **(headers or {})})
 
         self.timeout = timeout
 
@@ -467,7 +466,7 @@ class SeekableBufferedInputBase(BufferedInputBase):
             return response
         response.close()
         if response.status_code == requests.codes.precondition_failed:
-            msg = f"412 Precondition Failed: {self.url} changed since it was opened, send If-Match: * along with Accept-Encoding: identity to read regardless"
+            msg = f"412 Precondition Failed: {self.url} changed since it was opened, send If-Match: * to read regardless"
             raise requests.HTTPError(msg, response=response)
         # past EOF of a stream of unknown length, which reads as EOF like io
         if response.status_code != requests.codes.range_not_satisfiable:

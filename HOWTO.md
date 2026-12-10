@@ -370,7 +370,6 @@ access to. Below is an example for how users can read a file with smart_open. Fo
 
 ```python
 >>> import base64
->>> import gzip
 >>> import json
 >>> import os
 >>> from smart_open import open
@@ -379,7 +378,7 @@ access to. Below is an example for how users can read a file with smart_open. Fo
 >>> url = f"https://api.github.com/repos/{owner}/{repo}/contents/{path}"
 >>> params = {"headers" : {"Authorization" : "Bearer " + github_token}}
 >>> with open(url, 'rb', transport_params=params) as fin:
-...     response = json.loads(gzip.decompress(fin.read()))
+...     response = json.load(fin)
 >>> response["path"]
 'HOWTO.md'
 

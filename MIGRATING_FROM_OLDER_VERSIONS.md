@@ -62,7 +62,7 @@ Range requests, from `seek()` and from reads that continue a range the server cu
 A resource replaced in between now fails with `requests.HTTPError` (412) instead of mixing bytes of both versions.
 Servers that hand out different strong ETags for the same bytes, for example inode based ETags behind a load balancer, fail the same way.
 To read regardless, send `If-Match: *`.
-`headers` replaces the default headers, so keep `Accept-Encoding: identity` as well:
+Up to v10.0.3, `headers` replaced the default headers, so keep `Accept-Encoding: identity` there as well:
 
 ```diff
 - fin = smart_open.open(url, 'rb')

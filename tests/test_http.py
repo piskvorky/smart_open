@@ -6,8 +6,10 @@
 #
 import functools
 import gzip
+import http.server
 import io
 import re
+import threading
 import unittest
 
 import pytest
@@ -145,8 +147,9 @@ class HttpTest(unittest.TestCase):
     def test_headers(self):
         """Does the top-level http.open function handle headers correctly?"""
         responses.add_callback(responses.GET, URL, callback=request_callback)
-        reader = smart_open.http.open(URL, "rb", headers={"Foo": "bar"})
+        reader = smart_open.http.open(URL, "rb", headers={"Foo": "bar", "accept-encoding": "gzip"})
         assert reader.headers["Foo"] == "bar"
+        assert reader.headers["Accept-Encoding"] == "gzip"
 
     @responses.activate
     def test_https_seek_start(self):
@@ -226,47 +229,60 @@ def test_seek_implicitly_disabled():
             fin.seek(0)
 
 
-@responses.activate
-def test_gzip_encoding_default_headers():
-    """Does Accept-Encoding: identity prevent gzip compression?"""
+@pytest.fixture
+def compressing_server(monkeypatch):
+    """Serve BYTES on a real socket, gzipped whenever the client accepts gzip, like nginx with ``gzip on``.
 
-    def callback(request):  # noqa: ARG001  # unused fn arg in fixture
-        # Server respects Accept-Encoding: identity and sends uncompressed
-        headers = HEADERS.copy()
-        headers["Content-Length"] = str(len(BYTES))
-        return (200, headers, BYTES)
+    The responses mock decodes bodies itself, so it cannot show which bytes a reader returns.
+    """
 
-    responses.add_callback(responses.GET, URL, callback=callback)
-    reader = smart_open.http.SeekableBufferedInputBase(URL)
-    read_bytes = reader.read()
-    assert read_bytes == BYTES
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            gzipped = "gzip" in self.headers.get("Accept-Encoding", "")
+            body = GZIPPED_BYTES if gzipped else BYTES
+            self.send_response(200)
+            if gzipped:
+                self.send_header("Content-Encoding", "gzip")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    monkeypatch.setenv("no_proxy", "127.0.0.1")  # a proxy from the environment cannot reach this server
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"127.0.0.1:{server.server_port}"
+    server.shutdown()
+    server.server_close()
 
 
-@responses.activate
-def test_gzip_encoding_explicit_request():
-    """Does Accept-Encoding: gzip properly decompress via response.raw?"""
+@pytest.mark.parametrize(
+    ("headers", "expected"),
+    [
+        (None, BYTES),
+        ({}, BYTES),
+        ({"Authorization": "Bearer token"}, BYTES),
+        ({"Accept-Encoding": "gzip"}, GZIPPED_BYTES),
+        ({"accept-encoding": "gzip"}, GZIPPED_BYTES),
+    ],
+    ids=["default", "empty", "authorization", "gzip", "lowercase_gzip"],
+)
+def test_reads_body_as_sent(compressing_server, headers, expected):
+    """Custom headers keep Accept-Encoding: identity unless they set it, and every read returns the body as sent."""
+    url = f"http://{compressing_server}/file"
+    transport_params = {"headers": headers}
+    with smart_open.open(url, "rb", transport_params=transport_params) as fin:
+        assert fin.read() == expected
+    with smart_open.open(url, "rb", transport_params=transport_params) as fin:
+        assert fin.read(2) + fin.read() == expected
 
-    def callback(request):
-        # Server sees gzip in Accept-Encoding and returns compressed data
-        if "gzip" in request.headers.get("Accept-Encoding", ""):
-            headers = HEADERS.copy()
-            headers["Content-Encoding"] = "gzip"
-            headers["Content-Length"] = str(len(GZIPPED_BYTES))
-            return (200, headers, GZIPPED_BYTES)
-        headers = HEADERS.copy()
-        headers["Content-Length"] = str(len(BYTES))
-        return (200, headers, BYTES)
 
-    responses.add_callback(responses.GET, URL, callback=callback)
-    # Explicitly request gzip encoding
-    reader = smart_open.http.SeekableBufferedInputBase(URL, headers={"Accept-Encoding": "gzip"})
-    read_bytes = reader.read()
-    assert read_bytes == BYTES  # Should be decompressed by requests/urllib3
-
-    # Combining multiple read calls also works
-    reader.seek(0)
-    partial = reader.read(2) + reader.read(1000)
-    assert partial == BYTES
+def test_webhdfs_reads_body_as_stored(compressing_server):
+    """WebHDFS reads also ask for Accept-Encoding: identity, so a compressing proxy hands over the stored bytes."""
+    with smart_open.open(f"webhdfs://{compressing_server}/file", "rb") as fin:
+        assert fin.read() == BYTES
 
 
 @responses.activate
@@ -558,9 +574,26 @@ def test_seek_requires_same_version(version, precondition):
     responses.add_callback(responses.GET, URL, callback=callback)
     with (
         smart_open.http.SeekableBufferedInputBase(URL) as reader,
-        pytest.raises(requests.HTTPError, match=r"412.*If-Match: \*.*Accept-Encoding: identity"),
+        pytest.raises(requests.HTTPError, match=r"412.*send If-Match: \* to read regardless"),
     ):
         reader.seek(10)
+
+
+@responses.activate
+def test_if_match_star_reads_regardless():
+    """If-Match: * replaces the version precondition, and the range request still asks for the file as stored."""
+
+    def callback(request):
+        if "range" not in request.headers:
+            return 200, {"ETag": '"v1"'}, BYTES
+        if request.headers.get("If-Match") != "*" or request.headers.get("Accept-Encoding") != "identity":
+            return 412, {}, b""
+        return request_callback(request)
+
+    responses.add_callback(responses.GET, URL, callback=callback)
+    with smart_open.http.SeekableBufferedInputBase(URL, headers={"If-Match": "*"}) as reader:
+        reader.seek(10)
+        assert reader.read() == BYTES[10:]
 
 
 @pytest.mark.parametrize(
