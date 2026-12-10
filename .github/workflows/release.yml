@@ -5,18 +5,16 @@ on:
     types: [prereleased, released]
 
 jobs:
-  publish:
+  build:
     runs-on: ubuntu-latest
     permissions:
-      contents: write  # softprops/action-gh-release
-      id-token: write  # pypa/gh-action-pypi-publish
-      issues: write # apexskier/github-release-commenter
-      pull-requests: write # apexskier/github-release-commenter
+      contents: read
 
     steps:
     - uses: actions/checkout@v7
       with:
         fetch-depth: 0 # fetch git tags for setuptools_scm (smart_open.__version__)
+        persist-credentials: false
 
     - name: Set up Python
       uses: actions/setup-python@v7
@@ -31,15 +29,55 @@ jobs:
       run: |
         python -m build
 
+    - name: Upload distributions
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: dist
+        path: dist/
+        if-no-files-found: error
+        overwrite: true
+
+  upload-release-assets:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # softprops/action-gh-release
+    steps:
+    - name: Download distributions
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: dist
+        path: dist
+
     - name: Upload package distributions as release assets
       uses: softprops/action-gh-release@v3.0.4
       with:
         files: dist/*
 
+  publish:
+    needs: upload-release-assets
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write  # pypa/gh-action-pypi-publish
+    steps:
+    - name: Download distributions
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: dist
+        path: dist
+
     # https://github.com/pypa/gh-action-pypi-publish#trusted-publishing
     - name: Publish package distributions to PyPI
       uses: pypa/gh-action-pypi-publish@v1.14.3
 
+  comment:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # apexskier/github-release-commenter
+      issues: write # apexskier/github-release-commenter
+      pull-requests: write # apexskier/github-release-commenter
+    steps:
     - uses: apexskier/github-release-commenter@v1.4.1
       with:
         comment-template: |
