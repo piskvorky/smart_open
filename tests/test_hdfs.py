@@ -55,6 +55,9 @@ with open(CAP_PATH, encoding="utf-8") as fin:  # noqa: PTH123  # test fixture pa
         ("hdfs://host:8020/tmp/test.txt", "hdfs://host:8020/tmp/test.txt"),
         ("viewfs:///tmp/test.txt", "/tmp/test.txt"),  # tmp path in test
         ("viewfs://cluster/tmp/test.txt", "viewfs://cluster/tmp/test.txt"),
+        ("hdfs:///tmp/a?b.txt", "/tmp/a?b.txt"),  # tmp path in test
+        ("hdfs:///tmp/a#b.txt", "/tmp/a#b.txt"),  # tmp path in test
+        ("viewfs:///tmp/a?b.txt", "/tmp/a?b.txt"),  # tmp path in test
     ],
 )
 def test_parse_uri(uri, expected_path):
