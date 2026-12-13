@@ -1667,6 +1667,24 @@ class RangeChunkSizeTest(unittest.TestCase):
         # When seeking from end, we use "bytes=-50" format, not absolute positions
         assert client.calls[-1]["Range"] == "bytes=-50"
 
+    def test_rejected_oversized_suffix(self):
+        """A rejected seek before the start should still let us read the entire object."""
+        body = b"abcde"
+        client = self._make_mock_client(body)
+        get_object = client.get_object.side_effect
+
+        def reject_suffix(**kwargs):
+            if kwargs["Range"] == "bytes=-10":
+                error = {"Error": {"Code": "InvalidRange", "ActualObjectSize": str(len(body))}}
+                raise botocore.exceptions.ClientError(error, "GetObject")
+            return get_object(**kwargs)
+
+        client.get_object.side_effect = reject_suffix
+        with smart_open.s3.Reader("b", "k", client=client, defer_seek=True, range_chunk_size=3) as reader:
+            assert reader.seek(-10, io.SEEK_END) == 0
+            assert reader.read() == body
+        assert [call["Range"] for call in client.calls] == ["bytes=0-2", "bytes=3-4"]
+
     def test_no_request_beyond_eof_when_length_known(self):
         """Test that we don't request beyond EOF when content_length is known."""
         body = b"0123456789" * 10  # 100 bytes

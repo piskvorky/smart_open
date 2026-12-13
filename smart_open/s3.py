@@ -613,14 +613,14 @@ class _SeekableRawReader:
                 raise
 
             actual_object_size = int(error_response.get("ActualObjectSize", 0))
-            if (
-                # empty file (==) or start is past end of file (>)
-                (start is not None and start >= actual_object_size)
-                # negative seek requested more bytes than file has
-                or (start is None and stop is not None and stop >= actual_object_size)
-            ):
+            if not actual_object_size or (start is not None and start >= actual_object_size):
                 self._position = self._content_length = actual_object_size
                 self._body = io.BytesIO()
+            elif start is None and stop is not None and stop >= actual_object_size:
+                # An oversized suffix starts at byte zero, not EOF. Retry with
+                # an explicit start so range_chunk_size still applies.
+                self._content_length = actual_object_size
+                self._open_body(start=0)
             else:  # stop is past end of file: request the correct remainder instead
                 self._open_body(start=start, stop=actual_object_size - 1)
             return
