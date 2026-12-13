@@ -27,6 +27,7 @@ PACKAGE CONTENTS
     ftp
     gcs
     hdfs
+    hf
     http
     local_file
     s3
@@ -174,6 +175,26 @@ FUNCTIONS
                 The HDFS path to open.
             mode:
                 The mode for opening the object. Must be either "rb" or "wb".
+
+            hf (smart_open/hf.py)
+            ~~~~~~~~~~~~~~~~~~~~~
+            Implements file-like objects for reading and writing to/from the Hugging Face Hub.
+
+            uri:
+                The hf:// URL to open, e.g. ``hf://datasets/<repo_id>/<path_in_repo>``.
+            mode:
+                The mode for opening the file. Must be either "rb" or "wb".
+            client:
+                An existing :class:`huggingface_hub.HfFileSystem` instance to
+                use, for full control over the configuration (``block_size``,
+                ``max_workers``, etc.). When given, `token` and `endpoint` are
+                ignored.
+            token:
+                Hugging Face token to use, for private repositories and for
+                writing. Defaults to the ``HF_TOKEN`` environment variable.
+            endpoint:
+                The Hugging Face Hub endpoint to use, e.g. of a self-hosted
+                or Enterprise Hub instance. Defaults to ``https://huggingface.co``.
 
             http/https (smart_open/http.py)
             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -409,6 +430,7 @@ FUNCTIONS
             * gs
             * hdfs
             * viewfs
+            * hf
             * http
             * https
             * s3
@@ -438,6 +460,8 @@ FUNCTIONS
             * hdfs://host:port/path/file
             * viewfs:///path/file
             * viewfs://host/path/file
+            * hf://datasets/username/dataset_name/file.txt
+            * hf://username/model_name/README.md
             * s3://my_bucket/my_key
             * s3://my_key:my_secret@my_bucket/my_key
             * ssh://username@host/path/file

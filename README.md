@@ -84,6 +84,8 @@ hdfs://host:port/path/file
 ./local/path/file.gz
 file:///home/user/file.bz2
 [ssh|scp|sftp]://username:password@host/path/file
+hf://datasets/username/dataset_name/file.txt
+hf://username/model_name/config.json
 ```
 
 ## Documentation
@@ -99,7 +101,7 @@ You can install one or more of these dependencies explicitly using optional depe
 [pyproject.toml](https://github.com/piskvorky/smart_open/blob/master/pyproject.toml):
 
 ```sh
-pip install 'smart_open[s3,gcs,azure,http,webhdfs,ssh,zst,lz4]'
+pip install 'smart_open[s3,gcs,azure,hf,http,webhdfs,ssh,zst,lz4]'
 ```
 
 Or, if you don't mind installing a large number of third party libraries, you can install all dependencies using:
@@ -226,6 +228,16 @@ transport_params = {
 }
 with open("azure://mycontainer/my_file.txt", "wb", transport_params=transport_params) as fout:
     fout.write(b"hello world")
+
+# stream from the Hugging Face Hub (models, datasets, spaces and buckets):
+for line in open("hf://datasets/wikimedia/wikipedia/README.md"):
+    print(line)
+
+# stream content *into* the Hugging Face Hub (write mode, needs a write token):
+with open(
+    "hf://datasets/username/dataset_name/my_file.txt", "wb", transport_params={"token": "api_token"}
+) as fout:
+    fout.write(b"hello world")
 ```
 
 ### Compression Handling
@@ -322,6 +334,7 @@ Some examples:
 - HDFS / WebHDFS
 - Google Cloud Storage
 - Azure Blob Storage
+- Hugging Face Hub
 
 Each option involves setting up its own set of parameters.
 For example, for accessing S3, you often need to set up authentication, like API keys or a profile name.
