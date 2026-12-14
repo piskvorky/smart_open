@@ -160,6 +160,9 @@ def compression_wrapper(
             )
             return file_obj
         compression = Path(inferred_name).suffix
+    elif isinstance(compression, str):
+        # register_compressor lowercases extensions; keep explicit values consistent
+        compression = compression.lower()
 
     if compression in _COMPRESSOR_REGISTRY and mode.endswith("+"):
         msg = f"transparent (de)compression unsupported for mode {mode!r}"
