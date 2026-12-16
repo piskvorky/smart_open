@@ -76,10 +76,10 @@ class ByteBuffer:
             The bytes read from the buffer.
         """
         pos = self._pos
-        if size < 0 or size > len(self._bytes) - pos:
-            part = bytes(self._bytes[pos:] if pos else self._bytes)  # nothing read yet: one copy, no slice
+        if pos == 0 and not 0 <= size < len(self._bytes):
+            part = bytes(self._bytes)  # whole buffer: one copy, no slice
         else:
-            part = bytes(self._bytes[pos : pos + size])
+            part = bytes(self._bytes[pos : pos + size if size >= 0 else None])
         self._pos = pos + len(part)
         return part
 
@@ -94,10 +94,9 @@ class ByteBuffer:
             The peeked bytes from the buffer.
         """
         pos = self._pos
-        if size < 0 or size > len(self._bytes) - pos:
-            return bytes(self._bytes[pos:] if pos else self._bytes)  # nothing read yet: one copy, no slice
-
-        return bytes(self._bytes[pos : pos + size])
+        part = self.read(size)
+        self._pos = pos
+        return part
 
     def empty(self) -> None:
         """Remove all bytes from the buffer."""

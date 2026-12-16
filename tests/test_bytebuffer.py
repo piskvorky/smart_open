@@ -7,6 +7,7 @@
 import functools
 import io
 import random
+import tracemalloc
 import unittest
 
 import pytest
@@ -238,3 +239,23 @@ def test_readline_multibyte_terminator(terminator, chunk_size):
     source = io.BytesIO(b"".join(lines))
     buf = smart_open.bytebuffer.ByteBuffer(chunk_size)
     assert [buf.readline(terminator, fill=functools.partial(buf.fill, source)) for _ in lines] == lines
+
+
+@pytest.mark.parametrize("method", ["read", "peek"])
+@pytest.mark.parametrize("extra", [None, 0, 1])
+def test_whole_buffer_is_copied_once(method, extra):
+    """Taking the whole buffer allocates one copy, also when size is exactly the buffer length."""
+    contents = bytes(1024 * 1024)
+    buf = smart_open.bytebuffer.ByteBuffer(len(contents))
+    buf.fill(io.BytesIO(contents))
+    size = -1 if extra is None else len(contents) + extra
+
+    tracemalloc.start()
+    try:
+        part = getattr(buf, method)(size)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert part == contents
+    assert peak < 1.5 * len(contents)
