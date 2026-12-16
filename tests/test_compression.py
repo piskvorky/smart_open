@@ -83,3 +83,13 @@ def test_open_explicit_compression_case_insensitive(compression, tmp_path):
     with smart_open.open(path, "rb", compression=compression) as fin:
         assert fin.read() == payload
     assert path.read_bytes() != payload
+
+
+def test_open_registered_uppercase_extension(tmp_path, monkeypatch):
+    """The extension passed to register_compressor also works as explicit compression."""
+    monkeypatch.setattr(smart_open.compression, "_COMPRESSOR_REGISTRY", {})
+    smart_open.register_compressor(".FOO", gzip.open)
+    path = tmp_path / "file.bin"
+    path.write_bytes(gzip.compress(plain))
+    with smart_open.open(path, "rb", compression=".FOO") as fin:
+        assert fin.read() == plain

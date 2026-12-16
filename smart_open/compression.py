@@ -149,6 +149,8 @@ def compression_wrapper(
     If `compression_kwargs` is specified, its contents are forwarded as keyword
     arguments to the registered compressor callback.
     """
+    if isinstance(compression, str):
+        compression = compression.lower()  # like register_compressor
     if compression == NO_COMPRESSION:
         return file_obj
     if compression == INFER_FROM_EXTENSION:
@@ -160,9 +162,6 @@ def compression_wrapper(
             )
             return file_obj
         compression = Path(inferred_name).suffix
-    elif isinstance(compression, str):
-        # register_compressor lowercases extensions; keep explicit values consistent
-        compression = compression.lower()
 
     if compression in _COMPRESSOR_REGISTRY and mode.endswith("+"):
         msg = f"transparent (de)compression unsupported for mode {mode!r}"
