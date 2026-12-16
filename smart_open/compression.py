@@ -149,6 +149,8 @@ def compression_wrapper(
     If `compression_kwargs` is specified, its contents are forwarded as keyword
     arguments to the registered compressor callback.
     """
+    if isinstance(compression, str):
+        compression = compression.lower()  # like register_compressor
     if compression == NO_COMPRESSION:
         return file_obj
     if compression == INFER_FROM_EXTENSION:

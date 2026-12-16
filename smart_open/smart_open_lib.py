@@ -207,6 +207,8 @@ def open(  # noqa: C901, PLR0913  # legacy public API; refactor in a dedicated P
         msg = "mode should be a string"
         raise TypeError(msg)
 
+    # register_compressor lowercases too
+    compression = compression.lower() if isinstance(compression, str) else compression
     if compression not in so_compression.get_supported_compression_types():
         msg = f"invalid compression type: {compression}"
         raise ValueError(msg)
