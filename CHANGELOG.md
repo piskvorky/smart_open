@@ -1,3 +1,10 @@
+# 10.0.5, 2026-12-16
+
+- Pin GitHub Actions to commit SHAs, and keep the release token away from the build (PR [#1032](https://github.com/piskvorky/smart_open/pull/1032), [@ddelange](https://github.com/ddelange))
+- [bytebuffer] Copy the bytes once in read and peek (PR [#1036](https://github.com/piskvorky/smart_open/pull/1036), [@g4lb](https://github.com/g4lb))
+- [hdfs] Keep question marks and hashes in file names when parsing URIs (PR [#1034](https://github.com/piskvorky/smart_open/pull/1034), [@pacocartones](https://github.com/pacocartones))
+- [compression] Accept mixed-case explicit compression extensions (PR [#1035](https://github.com/piskvorky/smart_open/pull/1035), [@Arav-Bhandari](https://github.com/Arav-Bhandari))
+
 # 10.0.4, 2026-12-10
 
 - [http] Keep identity encoding under custom headers, and send it from webhdfs too (PR [#1030](https://github.com/piskvorky/smart_open/pull/1030), [@ddelange](https://github.com/ddelange))

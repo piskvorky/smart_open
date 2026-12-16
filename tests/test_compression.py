@@ -41,25 +41,55 @@ def label(thing, name):
         (io.BytesIO(gzip.compress(plain)), "infer_from_extension", "file.GZ"),
         (label(io.BytesIO(gzip.compress(plain)), "file.gz"), "infer_from_extension", ""),
         (io.BytesIO(gzip.compress(plain)), ".gz", "file.gz"),
+        (io.BytesIO(gzip.compress(plain)), ".GZ", "file.bin"),
         (io.BytesIO(zstd.compress(plain)), "infer_from_extension", "file.zst"),
         (io.BytesIO(zstd.compress(plain)), "infer_from_extension", "file.ZST"),
         (label(io.BytesIO(zstd.compress(plain)), "file.zst"), "infer_from_extension", ""),
         (io.BytesIO(zstd.compress(plain)), ".zst", "file.zst"),
+        (io.BytesIO(zstd.compress(plain)), ".ZST", "file.bin"),
         (io.BytesIO(lzma.compress(plain)), "infer_from_extension", "file.xz"),
         (io.BytesIO(lzma.compress(plain)), "infer_from_extension", "file.XZ"),
         (label(io.BytesIO(lzma.compress(plain)), "file.xz"), "infer_from_extension", ""),
         (io.BytesIO(lzma.compress(plain)), ".xz", "file.xz"),
+        (io.BytesIO(lzma.compress(plain)), ".XZ", "file.bin"),
         (io.BytesIO(bz2.compress(plain)), "infer_from_extension", "file.bz2"),
         (io.BytesIO(bz2.compress(plain)), "infer_from_extension", "file.BZ2"),
         (label(io.BytesIO(bz2.compress(plain)), "file.bz2"), "infer_from_extension", ""),
         (io.BytesIO(bz2.compress(plain)), ".bz2", "file.bz2"),
+        (io.BytesIO(bz2.compress(plain)), ".BZ2", "file.bin"),
         (io.BytesIO(lz4.frame.compress(plain)), "infer_from_extension", "file.lz4"),
         (io.BytesIO(lz4.frame.compress(plain)), "infer_from_extension", "file.LZ4"),
         (label(io.BytesIO(lz4.frame.compress(plain)), "file.lz4"), "infer_from_extension", ""),
         (io.BytesIO(lz4.frame.compress(plain)), ".lz4", "file.lz4"),
+        (io.BytesIO(lz4.frame.compress(plain)), ".LZ4", "file.bin"),
     ],
 )
 def test_compression_wrapper_read(fileobj, compression, filename):
     """Compression wrapper read."""
     wrapped = smart_open.compression.compression_wrapper(fileobj, "rb", compression, filename)
     assert wrapped.read() == plain
+
+
+@pytest.mark.parametrize(
+    "compression",
+    [".gz", ".GZ", ".Gz"],
+)
+def test_open_explicit_compression_case_insensitive(compression, tmp_path):
+    """Explicit compression extensions are accepted regardless of letter case."""
+    payload = b"hello world"
+    path = tmp_path / "file.bin"
+    with smart_open.open(path, "wb", compression=compression) as fout:
+        fout.write(payload)
+    with smart_open.open(path, "rb", compression=compression) as fin:
+        assert fin.read() == payload
+    assert path.read_bytes() != payload
+
+
+def test_open_registered_uppercase_extension(tmp_path, monkeypatch):
+    """The extension passed to register_compressor also works as explicit compression."""
+    monkeypatch.setattr(smart_open.compression, "_COMPRESSOR_REGISTRY", {})
+    smart_open.register_compressor(".FOO", gzip.open)
+    path = tmp_path / "file.bin"
+    path.write_bytes(gzip.compress(plain))
+    with smart_open.open(path, "rb", compression=".FOO") as fin:
+        assert fin.read() == plain
