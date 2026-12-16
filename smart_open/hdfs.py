@@ -13,7 +13,6 @@ import contextlib
 import io
 import logging
 import subprocess
-import urllib.parse
 from typing import IO, TYPE_CHECKING, TypedDict
 
 import smart_open.utils
@@ -45,7 +44,7 @@ class _HDFSUri(TypedDict):
 
 def parse_uri(uri_as_string: str) -> _HDFSUri:
     """Parse an ``hdfs://`` or ``viewfs://`` URI into its path component."""
-    split_uri = urllib.parse.urlsplit(uri_as_string)
+    split_uri = smart_open.utils.safe_urlsplit(uri_as_string)
     assert split_uri.scheme in SCHEMES  # noqa: S101  # internal precondition; misuse should crash loudly
 
     # Preserve the full URI when netloc is set so the hdfs CLI can route to
