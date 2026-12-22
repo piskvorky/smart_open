@@ -727,6 +727,7 @@ class _SeekableRawReader:
                 msg,
             )
 
+        empty_reads = 0
         while (
             self._content_length is None  # very first read call
             or (
@@ -739,6 +740,19 @@ class _SeekableRawReader:
             binary_collected.write(binary)
             if not binary:  # end of stream
                 self.close()
+                # A single empty read is expected at the end of a range_chunk_size
+                # window; the next request opens the following range. If that new
+                # body is empty too, the server ended the stream before the
+                # advertised content length, and retrying forever would loop.
+                empty_reads += 1
+                if empty_reads > 1:
+                    msg = (
+                        f"{self}: unexpected end of stream at position {self._position} "
+                        f"(content length: {self._content_length})"
+                    )
+                    raise OSError(msg)
+            else:
+                empty_reads = 0
 
         return binary_collected.getvalue()
 

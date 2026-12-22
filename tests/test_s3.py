@@ -234,6 +234,34 @@ class IncrementalBackoffTest(unittest.TestCase):
             mock_sleep.reset_mock()
 
 
+class EmptyBodyClient:
+    """Returns an empty 206 body that claims a non-zero content length."""
+
+    def __init__(self):
+        self.call_count = 0
+
+    def get_object(self, **kwargs):
+        """Get object."""
+        self.call_count += 1
+        if self.call_count > 2:  # test uses inline magic value
+            msg = "read() looped on the same empty response"
+            raise AssertionError(msg)
+        return {
+            "Body": io.BytesIO(b""),
+            "ContentRange": "bytes 0-9/10",
+            "ResponseMetadata": {"HTTPStatusCode": 206, "RetryAttempts": 0},
+        }
+
+
+def test_read_empty_body_before_content_length_raises():
+    """Read raises OSError instead of looping when the body ends before the content length."""
+    client = EmptyBodyClient()
+    reader = smart_open.s3._SeekableRawReader(client, "bucket", "key")  # test reaches into private state
+    with pytest.raises(OSError, match="unexpected end of stream"):
+        reader.read()
+    assert client.call_count == 2  # test uses inline magic value
+
+
 @mock_s3
 class ReaderTest(BaseTest):
     """Tests for Reader."""
