@@ -1,3 +1,7 @@
+# 10.0.6, 2026-12-22
+
+- [local] Honor buffering for uncompressed pathlib.Path files (PR [#1037](https://github.com/piskvorky/smart_open/pull/1037), [@kevincommits](https://github.com/kevincommits))
+
 # 10.0.5, 2026-12-16
 
 - Pin GitHub Actions to commit SHAs, and keep the release token away from the build (PR [#1032](https://github.com/piskvorky/smart_open/pull/1032), [@ddelange](https://github.com/ddelange))
