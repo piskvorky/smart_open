@@ -304,17 +304,19 @@ class BufferedOutputBase(io.BufferedIOBase):
         """Flush any remaining buffered bytes to WebHDFS and close the stream."""
         if self.closed:
             return
-        buff = b"".join(self.lines)
-        if buff:
-            logger.info(
-                "uploading last part #%i, %i bytes (total %.3fGiB)",
-                self.parts,
-                len(buff),
-                self.total_size / 1024.0**3,
-            )
-            self._upload(buff)
-            logger.debug("upload of last part #%i finished", self.parts)
-        super().close()
+        try:
+            buff = b"".join(self.lines)
+            if buff:
+                logger.info(
+                    "uploading last part #%i, %i bytes (total %.3fGiB)",
+                    self.parts,
+                    len(buff),
+                    self.total_size / 1024.0**3,
+                )
+                self._upload(buff)
+                logger.debug("upload of last part #%i finished", self.parts)
+        finally:
+            super().close()
 
 
 class WebHdfsException(Exception):  # noqa: N818  # public name

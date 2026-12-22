@@ -67,3 +67,21 @@ def test_allows_paths_and_parameters_that_stay_put(uri, url):
     responses.add(responses.GET, url, body=b"hello")
     with smart_open.webhdfs.open(uri, "rb") as fin:
         assert fin.read() == b"hello"
+
+
+@responses.activate
+def test_failed_last_part_is_uploaded_once():
+    """Mark the writer closed when close() raises, because closing it again would append the last part again."""
+    url, datanode = "http://namenode:50070/webhdfs/v1/file", "http://datanode:50075/webhdfs/v1/file"
+    for method in (responses.PUT, responses.POST):
+        responses.add(method, url, status=307, headers={"location": datanode})
+    responses.add(responses.PUT, datanode, status=201)
+    responses.add(responses.POST, datanode, status=500)
+    with (
+        pytest.raises(smart_open.webhdfs.WebHdfsException),
+        smart_open.open("webhdfs://namenode:50070/file", "wb") as fout,
+    ):
+        fout.write(b"hello")
+    posts = [call.request for call in responses.calls if call.request.method == "POST"]
+    assert [request.body for request in posts if request.body] == [b"hello"]
+    assert fout.closed
