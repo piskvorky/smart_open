@@ -151,6 +151,44 @@ class HttpTest(unittest.TestCase):
         assert reader.headers["Foo"] == "bar"
         assert reader.headers["Accept-Encoding"] == "gzip"
 
+
+    @responses.activate
+    def test_cross_origin_redirect_drops_custom_headers(self):
+        """Custom credential headers must not follow a cross-origin redirect."""
+        responses.add(
+            responses.GET,
+            "http://example.com/file",
+            status=302,
+            headers={"Location": "http://other.example.net/file"},
+        )
+        responses.add(responses.GET, "http://other.example.net/file", body=BYTES)
+        reader = smart_open.http.open(
+            "http://example.com/file",
+            "rb",
+            headers={"X-Api-Key": "secret", "Authorization": "Bearer secret"},
+        )
+        assert reader.read() == BYTES
+        sent = responses.calls[1].request.headers
+        assert "X-Api-Key" not in sent
+        assert "Authorization" not in sent
+        assert sent["Accept-Encoding"] == "identity"
+
+    @responses.activate
+    def test_same_origin_redirect_keeps_custom_headers(self):
+        """Custom headers still follow a redirect within the same origin."""
+        responses.add(
+            responses.GET,
+            "http://example.com/file",
+            status=302,
+            headers={"Location": "/moved"},
+        )
+        responses.add(responses.GET, "http://example.com/moved", body=BYTES)
+        reader = smart_open.http.open(
+            "http://example.com/file", "rb", headers={"X-Api-Key": "secret"}
+        )
+        assert reader.read() == BYTES
+        assert responses.calls[1].request.headers["X-Api-Key"] == "secret"
+
     @responses.activate
     def test_https_seek_start(self):
         """Did the seek start over HTTPS work?"""

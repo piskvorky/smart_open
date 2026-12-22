@@ -49,6 +49,94 @@ They ask the server for the file as stored: decompression happens at the filenam
 
 _CONTENT_RANGE = re.compile(r"bytes (\d+)-(\d+)/(\d+|\*)")
 
+_REDIRECT_SAFE_HEADERS = frozenset({
+    "accept",
+    "accept-encoding",
+    "accept-language",
+    "cache-control",
+    "content-encoding",
+    "content-language",
+    "content-type",
+    "if-match",
+    "if-modified-since",
+    "if-none-match",
+    "if-range",
+    "if-unmodified-since",
+    "range",
+    "user-agent",
+})
+"""Headers that may follow a redirect to a different origin.
+
+Everything else, including custom credential headers such as ``X-Api-Key``
+that ``requests`` does not know to strip, stays with the origin it was
+addressed to.
+"""
+
+_REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
+_MAX_REDIRECTS = 30
+
+
+def _origin(url: str) -> tuple[str, str | None, int | None]:
+    split = urllib.parse.urlsplit(url)
+    try:
+        port = split.port
+    except ValueError:
+        port = None
+    if port is None:
+        port = 443 if split.scheme == "https" else 80
+    return (split.scheme.lower(), split.hostname, port)
+
+
+def _get(session, url, *, auth, cert, headers, timeout):  # noqa: PLR0913
+    """GET ``url``, following redirects without leaking credentials.
+
+    ``requests`` strips ``Authorization`` when a redirect changes host, but
+    forwards every other header, so a custom credential header given for one
+    origin would be resent to whatever origin it redirects to. Follow the
+    redirects here instead: on an origin change (scheme, host or port), drop
+    every header outside ``_REDIRECT_SAFE_HEADERS``, the auth and the client
+    certificate, and stop the session from re-applying its own auth, headers
+    or query params to the new origin.
+    """
+    session_headers = getattr(session, "headers", None) or {}
+    merged = CaseInsensitiveDict(session_headers)
+    merged.update(headers)
+    current_headers = {k: v for k, v in merged.items() if v is not None}
+    current_auth = auth
+    current_cert = cert
+    params = None
+    current_url = url
+    for _ in range(_MAX_REDIRECTS + 1):
+        response = session.get(
+            current_url,
+            auth=current_auth,
+            cert=current_cert,
+            stream=True,
+            headers=current_headers,
+            params=params,
+            timeout=timeout,
+            allow_redirects=False,
+        )
+        location = response.headers.get("Location")
+        if response.status_code not in _REDIRECT_STATUSES or not location:
+            return response
+        next_url = urllib.parse.urljoin(current_url, location)
+        response.close()
+        if _origin(next_url) != _origin(current_url):
+            current_headers = {
+                k: v
+                for k, v in current_headers.items()
+                if k.lower() in _REDIRECT_SAFE_HEADERS
+            }
+            # False, not None: None would let the session re-apply its auth.
+            current_auth = False
+            current_cert = False
+            session_params = getattr(session, "params", None) or {}
+            params = dict.fromkeys(session_params)
+        current_url = next_url
+    msg = f"Exceeded {_MAX_REDIRECTS} redirects for {url!r}"
+    raise requests.TooManyRedirects(msg)
+
 
 def _content_length(response: requests.Response) -> int:
     """Return the Content-Length, or -1 when it is missing or malformed, which urllib3 also reads as unknown."""
@@ -191,11 +279,11 @@ class BufferedInputBase(io.BufferedIOBase):
 
         self.timeout = timeout
 
-        self.response = self.session.get(
+        self.response = _get(
+            self.session,
             self.url,
             auth=self.auth,
             cert=self.cert,
-            stream=True,
             headers=self.headers,
             timeout=self.timeout,
         )
@@ -499,10 +587,10 @@ class SeekableBufferedInputBase(BufferedInputBase):
         if start_pos is not None:
             headers["range"] = smart_open.utils.make_range_string(start_pos)
 
-        return self.session.get(
+        return _get(
+            self.session,
             self.url,
             auth=self.auth,
-            stream=True,
             cert=self.cert,
             headers=headers,
             timeout=self.timeout,
