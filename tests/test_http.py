@@ -483,8 +483,17 @@ def test_seek_from_end_needs_length():
         "invalid",
         f"bytes */{len(BYTES)}",
         f"bytes 10-{len(BYTES) - 1}/invalid",
+        f"bytes {'9' * 5000}-{len(BYTES) - 1}/{len(BYTES)}",
     ],
-    ids=["wrong_start", "end_before_start", "end_past_total", "malformed", "unsatisfied", "malformed_total"],
+    ids=[
+        "wrong_start",
+        "end_before_start",
+        "end_past_total",
+        "malformed",
+        "unsatisfied",
+        "malformed_total",
+        "oversized_start",
+    ],
 )
 @responses.activate
 def test_seek_rejects_other_range(content_range):
@@ -505,6 +514,15 @@ def test_seek_rejects_other_range(content_range):
 def test_malformed_content_length_reads_as_unknown():
     """Read a response with a malformed Content-Length like one of unknown length."""
     responses.add(responses.GET, URL, body=BYTES, headers={"Content-Length": "invalid"})
+    with smart_open.http.SeekableBufferedInputBase(URL) as reader:
+        assert reader.content_length == -1
+        assert reader.read() == BYTES
+
+
+@responses.activate
+def test_oversized_content_length_reads_as_unknown():
+    """Read a response whose Content-Length is too long for int() like one of unknown length."""
+    responses.add(responses.GET, URL, body=BYTES, headers={"Content-Length": "9" * 5000})
     with smart_open.http.SeekableBufferedInputBase(URL) as reader:
         assert reader.content_length == -1
         assert reader.read() == BYTES

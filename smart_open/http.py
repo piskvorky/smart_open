@@ -53,7 +53,12 @@ _CONTENT_RANGE = re.compile(r"bytes (\d+)-(\d+)/(\d+|\*)")
 def _content_length(response: requests.Response) -> int:
     """Return the Content-Length, or -1 when it is missing or malformed, which urllib3 also reads as unknown."""
     value = response.headers.get("Content-Length", "")
-    return int(value) if value.isdecimal() else -1
+    if not value.isdecimal():
+        return -1
+    try:
+        return int(value)
+    except ValueError:  # too many digits for int(), e.g. beyond sys.get_int_max_str_digits()
+        return -1
 
 
 def _satisfied_range(content_range: str, start: int) -> tuple[int, int | None] | None:
@@ -61,7 +66,10 @@ def _satisfied_range(content_range: str, start: int) -> tuple[int, int | None] |
     match = _CONTENT_RANGE.fullmatch(content_range)
     if match is None:
         return None
-    first, end, total = int(match[1]), int(match[2]) + 1, None if match[3] == "*" else int(match[3])
+    try:
+        first, end, total = int(match[1]), int(match[2]) + 1, None if match[3] == "*" else int(match[3])
+    except ValueError:  # too many digits for int(), e.g. beyond sys.get_int_max_str_digits()
+        return None
     # RFC 9110 14.4 forbids recombining an invalid range, and an end before the start never advances
     if first != start or end <= start or (total is not None and end > total):
         return None
