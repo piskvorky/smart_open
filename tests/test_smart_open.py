@@ -564,6 +564,14 @@ class ParseUriTest(unittest.TestCase):
             _patch_pathlib(obj.old_impl)
 
 
+def test_unbuffered_pathlib_write(tmp_path):
+    """A second reader should see an unbuffered write before the writer closes."""
+    path = tmp_path / "data.bin"
+    with smart_open.open(path, "wb", buffering=0) as stream:
+        stream.write(b"hello")
+        assert path.read_bytes() == b"hello"
+
+
 @pytest.mark.skipif(os.name != "nt", reason="requires native Windows filesystem paths")
 @pytest.mark.parametrize("extension", ["", ".gz"])
 def test_windows_file_uri(tmp_path, extension):

@@ -216,6 +216,9 @@ def open(  # noqa: C901, PLR0913  # legacy public API; refactor in a dedicated P
     if transport_params is None:
         transport_params = {}
 
+    if isinstance(uri, pathlib.Path):
+        uri = str(uri)
+
     fobj = _shortcut_open(
         uri,
         mode,
@@ -238,9 +241,6 @@ def open(  # noqa: C901, PLR0913  # legacy public API; refactor in a dedicated P
     #
     if encoding is not None and "b" in mode:
         mode = mode.replace("b", "")
-
-    if isinstance(uri, pathlib.Path):
-        uri = str(uri)
 
     explicit_encoding = encoding
     encoding = explicit_encoding or DEFAULT_ENCODING
