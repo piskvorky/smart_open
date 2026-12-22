@@ -66,7 +66,17 @@ def test_parse_uri(uri, expected_path):
     assert parsed["uri_path"] == expected_path
 
 
-@pytest.mark.parametrize("uri", ["hdfs:///", "hdfs://"])
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "hdfs:///",
+        "hdfs://",
+        "hdfs:file:///etc/passwd",
+        "viewfs:s3a://bucket/key",
+        "hdfs:relative/path",
+        "hdfs:-ignoreCrc",
+    ],
+)
 def test_parse_uri_invalid(uri):
     """Parse uri invalid."""
     with pytest.raises(RuntimeError):
