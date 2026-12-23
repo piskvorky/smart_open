@@ -119,9 +119,9 @@ def _convert_to_http_uri(webhdfs_url: str) -> str:
     Raises:
         ValueError: If the URI has both a username and a ``user.name`` query parameter.
     """
-    split_uri = urllib.parse.urlsplit(webhdfs_url)
+    split_uri = urllib.parse.urlsplit(webhdfs_url, allow_fragments=False)
     netloc = split_uri.netloc.rpartition("@")[2]
-    query = split_uri.query
+    query = split_uri.query.replace("#", "%23")
     if split_uri.username:
         for key, _ in urllib.parse.parse_qsl(query, keep_blank_values=True):
             if key.lower() == "user.name":
@@ -133,7 +133,8 @@ def _convert_to_http_uri(webhdfs_url: str) -> str:
             + urllib.parse.quote(urllib.parse.unquote(split_uri.username))
         )
 
-    return urllib.parse.urlunsplit(("http", netloc, "/webhdfs/v1" + split_uri.path, query, ""))
+    path = "/webhdfs/v1" + split_uri.path.replace("#", "%23")
+    return urllib.parse.urlunsplit(("http", netloc, path, query, ""))
 
 
 #
