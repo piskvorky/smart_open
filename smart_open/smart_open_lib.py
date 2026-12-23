@@ -50,7 +50,15 @@ def _sniff_scheme(uri_as_string: str) -> str:
     if os.name == "nt" and "://" not in uri_as_string:
         uri_as_string = "file://" + uri_as_string
 
-    return urllib.parse.urlsplit(uri_as_string).scheme
+    scheme = urllib.parse.urlsplit(uri_as_string).scheme
+
+    #
+    # A colon is legal in a file name, so without "://" only a known scheme counts
+    #
+    known = scheme in transport._REGISTRY or scheme in transport._ERRORS  # noqa: SLF001  # sibling module
+    if "://" not in uri_as_string and not known:
+        return transport.NO_SCHEME
+    return scheme
 
 
 def parse_uri(uri_as_string: str) -> tuple[Any, ...]:
