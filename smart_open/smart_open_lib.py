@@ -45,10 +45,11 @@ def _sniff_scheme(uri_as_string: str) -> str:
     """Returns the scheme of the URL only, as a string."""
     #
     # urlsplit doesn't work on Windows -- it parses the drive as the scheme...
-    # no protocol given => assume a local file
+    # no protocol given => assume a local file, without passing the name to
+    # urlsplit, which rejects e.g. "file://a[1].txt" for its invalid host
     #
     if os.name == "nt" and "://" not in uri_as_string:
-        uri_as_string = "file://" + uri_as_string
+        return so_file.SCHEME
 
     return urllib.parse.urlsplit(uri_as_string).scheme
 
