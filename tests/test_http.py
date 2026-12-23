@@ -151,7 +151,6 @@ class HttpTest(unittest.TestCase):
         assert reader.headers["Foo"] == "bar"
         assert reader.headers["Accept-Encoding"] == "gzip"
 
-
     @responses.activate
     def test_cross_origin_redirect_drops_custom_headers(self):
         """Custom credential headers must not follow a cross-origin redirect."""
@@ -183,9 +182,7 @@ class HttpTest(unittest.TestCase):
             headers={"Location": "/moved"},
         )
         responses.add(responses.GET, "http://example.com/moved", body=BYTES)
-        reader = smart_open.http.open(
-            "http://example.com/file", "rb", headers={"X-Api-Key": "secret"}
-        )
+        reader = smart_open.http.open("http://example.com/file", "rb", headers={"X-Api-Key": "secret"})
         assert reader.read() == BYTES
         assert responses.calls[1].request.headers["X-Api-Key"] == "secret"
 

@@ -13,7 +13,8 @@ import logging
 import posixpath
 import re
 import urllib.parse
-from typing import TYPE_CHECKING, TypedDict
+from collections.abc import Callable, Mapping
+from typing import TYPE_CHECKING, Any, Protocol, TypedDict, cast
 
 try:
     import requests
@@ -49,22 +50,24 @@ They ask the server for the file as stored: decompression happens at the filenam
 
 _CONTENT_RANGE = re.compile(r"bytes (\d+)-(\d+)/(\d+|\*)")
 
-_REDIRECT_SAFE_HEADERS = frozenset({
-    "accept",
-    "accept-encoding",
-    "accept-language",
-    "cache-control",
-    "content-encoding",
-    "content-language",
-    "content-type",
-    "if-match",
-    "if-modified-since",
-    "if-none-match",
-    "if-range",
-    "if-unmodified-since",
-    "range",
-    "user-agent",
-})
+_REDIRECT_SAFE_HEADERS = frozenset(
+    {
+        "accept",
+        "accept-encoding",
+        "accept-language",
+        "cache-control",
+        "content-encoding",
+        "content-language",
+        "content-type",
+        "if-match",
+        "if-modified-since",
+        "if-none-match",
+        "if-range",
+        "if-unmodified-since",
+        "range",
+        "user-agent",
+    }
+)
 """Headers that may follow a redirect to a different origin.
 
 Everything else, including custom credential headers such as ``X-Api-Key``
@@ -87,7 +90,23 @@ def _origin(url: str) -> tuple[str, str | None, int | None]:
     return (split.scheme.lower(), split.hostname, port)
 
 
-def _get(session, url, *, auth, cert, headers, timeout):  # noqa: PLR0913
+class _SessionLike(Protocol):
+    """What ``_get`` needs from a session: ``requests.Session`` or the ``requests`` module itself."""
+
+    def get(self, url: str, **kwargs: Any) -> requests.Response:
+        """GET ``url``; keyword arguments go to ``requests`` unchanged."""
+        ...
+
+
+def _get(  # noqa: PLR0913
+    session: _SessionLike,
+    url: str,
+    *,
+    auth: tuple[str, str] | Callable[[requests.PreparedRequest], requests.PreparedRequest] | None,
+    cert: str | tuple[str, str] | None,
+    headers: Mapping[str, str],
+    timeout: float | None,
+) -> requests.Response:
     """GET ``url``, following redirects without leaking credentials.
 
     ``requests`` strips ``Authorization`` when a redirect changes host, but
@@ -102,9 +121,12 @@ def _get(session, url, *, auth, cert, headers, timeout):  # noqa: PLR0913
     merged = CaseInsensitiveDict(session_headers)
     merged.update(headers)
     current_headers = {k: v for k, v in merged.items() if v is not None}
-    current_auth = auth
-    current_cert = cert
-    params = None
+    # False is a valid requests value for both: it blocks the session defaults.
+    current_auth: (
+        tuple[str, str] | Callable[[requests.PreparedRequest], requests.PreparedRequest] | bool | None
+    ) = auth
+    current_cert: str | tuple[str, str] | bool | None = cert
+    params: dict[str, None] | None = None
     current_url = url
     for _ in range(_MAX_REDIRECTS + 1):
         response = session.get(
@@ -124,9 +146,7 @@ def _get(session, url, *, auth, cert, headers, timeout):  # noqa: PLR0913
         response.close()
         if _origin(next_url) != _origin(current_url):
             current_headers = {
-                k: v
-                for k, v in current_headers.items()
-                if k.lower() in _REDIRECT_SAFE_HEADERS
+                k: v for k, v in current_headers.items() if k.lower() in _REDIRECT_SAFE_HEADERS
             }
             # False, not None: None would let the session re-apply its auth.
             current_auth = False
@@ -261,7 +281,8 @@ class BufferedInputBase(io.BufferedIOBase):
 
         self.url = url
         self.cert = cert
-        self.session = session or requests
+        # The requests module itself is the default session; it duck-types as one.
+        self.session = cast("_SessionLike", session or requests)
 
         if kerberos:
             import requests_kerberos  # ty: ignore[unresolved-import]  # optional, install requests-kerberos for kerberos=True
