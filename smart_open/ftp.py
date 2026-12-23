@@ -18,6 +18,7 @@ from ftplib import FTP, FTP_TLS, error_reply
 from typing import IO, TYPE_CHECKING, Any, TypedDict, cast
 
 import smart_open.utils
+from smart_open.utils import safe_urlsplit
 
 if TYPE_CHECKING:
     from smart_open._typing import TransportParams
@@ -55,7 +56,7 @@ def _unquote(text: str | None) -> str | None:
 
 def parse_uri(uri_as_string: str) -> _FTPUri:
     """Parse an ``ftp://`` or ``ftps://`` URI into connection components."""
-    split_uri = urllib.parse.urlsplit(uri_as_string)
+    split_uri = safe_urlsplit(uri_as_string)
     assert split_uri.scheme in SCHEMES  # noqa: S101  # internal precondition; misuse should crash loudly
     return {
         "scheme": split_uri.scheme,

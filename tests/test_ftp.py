@@ -7,6 +7,22 @@ import pytest
 import smart_open.ftp
 
 
+@pytest.mark.parametrize("scheme", ["ftp", "ftps"])
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("report#2.csv", "/dir/report#2.csv"),
+        ("report?2.csv", "/dir/report?2.csv"),
+        ("report%232.csv", "/dir/report#2.csv"),
+        ("report%3F2.csv", "/dir/report?2.csv"),
+    ],
+)
+def test_parse_uri_keeps_question_marks_and_hashes(scheme, name, expected):
+    """A question mark or a hash is part of the file name, raw or percent-encoded."""
+    parsed_uri = smart_open.ftp.parse_uri(f"{scheme}://user@host/dir/{name}")
+    assert parsed_uri["uri_path"] == expected
+
+
 @pytest.mark.parametrize("operation", ["connect", "login"])
 def test_failed_ftp_connection_closes_control_socket(monkeypatch, operation):
     """Release the control socket when connecting or authenticating fails."""

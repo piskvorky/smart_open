@@ -23,7 +23,21 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-WORKAROUND_SCHEMES = ["s3", "s3n", "s3a", "gcs", "gs", "azure", "hdfs", "viewfs"]
+WORKAROUND_SCHEMES = [
+    "s3",
+    "s3n",
+    "s3a",
+    "gcs",
+    "gs",
+    "azure",
+    "hdfs",
+    "viewfs",
+    "ftp",
+    "ftps",
+    "ssh",
+    "scp",
+    "sftp",
+]
 QUESTION_MARK_PLACEHOLDER = "///smart_open.utils.QUESTION_MARK_PLACEHOLDER///"
 
 
