@@ -326,6 +326,8 @@ FUNCTIONS
                 The mode for opening the object. Must be either "rb" or "wb".
             min_part_size:
                 For writing only.
+            timeout:
+                Request timeout in seconds. When writing, each part has to be sent within it.
 
         Examples:
 

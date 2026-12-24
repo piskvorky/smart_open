@@ -5,8 +5,12 @@
 # from the MIT License (MIT).
 #
 
+import http.server
+import threading
+
 import pytest
 import responses
+import urllib3
 
 import smart_open.webhdfs
 
@@ -67,3 +71,52 @@ def test_allows_paths_and_parameters_that_stay_put(uri, url):
     responses.add(responses.GET, url, body=b"hello")
     with smart_open.webhdfs.open(uri, "rb") as fin:
         assert fin.read() == b"hello"
+
+
+@pytest.mark.parametrize("params", [{}, {"timeout": 7}])
+@responses.activate
+def test_timeout_applies_to_every_request(params):
+    """Pass the timeout on to the namenode and to the datanode it redirects to, and wait forever by default."""
+    namenode, datanode = "http://namenode:50070/webhdfs/v1/file", "http://datanode:50075/webhdfs/v1/file"
+    for method, status in ((responses.PUT, 201), (responses.POST, 200), (responses.GET, 200)):
+        responses.add(method, namenode, status=307, headers={"location": datanode})
+        responses.add(method, datanode, status=status, body=b"hello" if method == responses.GET else b"")
+    with smart_open.open("webhdfs://namenode:50070/file", "wb", transport_params=params) as fout:
+        fout.write(b"hello")
+    with smart_open.open("webhdfs://namenode:50070/file", "rb", transport_params=params) as fin:
+        assert fin.read() == b"hello"
+    assert [call.request.req_kwargs["timeout"] for call in responses.calls] == [params.get("timeout")] * 6
+
+
+@pytest.fixture
+def stalling_server(monkeypatch):
+    """Send the start of a body on a real socket, and then nothing for 20 seconds or until the test is over."""
+    release = threading.Event()
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", "5")
+            self.end_headers()
+            self.wfile.write(b"he")
+            release.wait(20)
+
+        def log_message(self, *args):
+            pass
+
+    monkeypatch.setenv("no_proxy", "127.0.0.1")  # a proxy from the environment cannot reach this server
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"127.0.0.1:{server.server_port}"
+    release.set()
+    server.shutdown()
+    server.server_close()
+
+
+def test_timeout_applies_to_a_stalled_body(stalling_server):
+    """Raise when the rest of the body does not arrive, instead of waiting for it."""
+    with (
+        smart_open.open(f"webhdfs://{stalling_server}/file", "rb", transport_params={"timeout": 2}) as fin,
+        pytest.raises(urllib3.exceptions.ReadTimeoutError),
+    ):
+        fin.read()
