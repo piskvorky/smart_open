@@ -26,7 +26,7 @@ import logging
 import re
 import urllib.parse
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, TypedDict
+from typing import TYPE_CHECKING, Any, TypedDict, cast
 
 try:
     import paramiko
@@ -308,8 +308,7 @@ def open(  # noqa: PLR0913  # legacy public API; refactor in a dedicated PR
             # Validate that the cached connection is still an active connection
             #   and if not, refresh the connection
             transport = ssh.get_transport()
-            assert transport is not None  # noqa: S101  # a cached connection has a transport
-            if not transport.active:
+            if transport is None or not transport.active:
                 ssh.close()
                 ssh = _SSH[key] = connect()
         except KeyError:
@@ -329,11 +328,19 @@ def open(  # noqa: PLR0913  # legacy public API; refactor in a dedicated PR
             # Try again.  Delete the connection from the cache to force a
             # reconnect in the next attempt.
             #
+            ssh.close()
             del _SSH[key]
 
     assert sftp_client is not None  # noqa: S101  # the loop above either sets this or raises
-    fobj = sftp_client.open(path, mode=mode, bufsize=buffer_size)
-    fobj.name = path
-    if prefetch_kwargs is not None:
-        fobj.prefetch(**prefetch_kwargs)
-    return fobj
+    with contextlib.ExitStack() as on_failure:
+        on_failure.callback(sftp_client.close)
+        fobj = sftp_client.open(path, mode=mode, bufsize=buffer_size)
+        on_failure.callback(fobj.close)
+        fobj.name = path
+        if prefetch_kwargs is not None:
+            fobj.prefetch(**prefetch_kwargs)
+        on_failure.pop_all()
+    return cast(
+        "paramiko.SFTPFile",
+        smart_open.utils.FileLikeProxy(cast("Any", fobj), cast("Any", sftp_client)),
+    )

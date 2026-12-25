@@ -1,3 +1,5 @@
+import gzip
+import io
 import logging
 import os
 import socket
@@ -367,6 +369,186 @@ class SSHOpen(unittest.TestCase):
         mock_sftp = get_transp_mock().open_sftp_client()
         mock_fobj = mock_sftp.open()
         mock_fobj.prefetch.assert_not_called()
+
+    @mock_ssh
+    def test_failed_prefetch_closes_file_and_sftp_channel(self, mock_connect, get_transp_mock):
+        """If prefetch raises, both the opened file and the SFTP client are closed."""
+        mock_sftp = get_transp_mock().open_sftp_client()
+        mock_fobj = mock_sftp.open()
+        mock_fobj.prefetch.side_effect = OSError("prefetch failed")
+
+        with pytest.raises(OSError, match="prefetch failed"):
+            smart_open.open("ssh://user:pass@some-host/file", transport_params={"prefetch_kwargs": {}})
+
+        mock_fobj.close.assert_called_once()
+        mock_sftp.close.assert_called_once()
+
+    @mock_ssh
+    def test_reconnect_after_session_timeout_closes_stale_client(self, mock_connect, get_transp_mock):
+        """Dropping a timed-out SSH client from the cache also closes it."""
+        mock_sftp = get_transp_mock().open_sftp_client()
+        get_transp_mock().open_sftp_client.reset_mock()
+        get_transp_mock().open_sftp_client.side_effect = [SSHException("SSH session not active"), mock_sftp]
+
+        with mock.patch("paramiko.SSHClient.close") as mock_close:
+            smart_open.open("ssh://user:pass@some-host/file")
+
+        mock_close.assert_called_once()
+
+    @mock_ssh
+    def test_reconnect_when_cached_transport_is_none(self, mock_connect, get_transp_mock):
+        """A cached client whose transport became None is closed and replaced instead of crashing."""
+        smart_open.open("ssh://user:pass@some-host/first")
+        get_transp_mock.side_effect = [None, mock.MagicMock()]
+
+        with mock.patch("paramiko.SSHClient.close") as mock_close:
+            smart_open.open("ssh://user:pass@some-host/second")
+
+        mock_close.assert_called_once()
+        assert mock_connect.call_count == 2
+
+    def serve_sftp(self, files, max_sessions=2):
+        """Return ``(client_sock, host_key, closed_events)`` for an in-process Paramiko SFTP server."""
+
+        class _Handle(paramiko.SFTPHandle):
+            def __init__(self, data):
+                super().__init__(0)
+                self.readfile = io.BytesIO(data)
+
+        class _SFTP(paramiko.SFTPServerInterface):
+            def open(self, path, flags, attr):
+                if path not in files:
+                    return paramiko.SFTP_NO_SUCH_FILE
+                return _Handle(files[path])
+
+        closed_events = []
+
+        class _TrackedSFTPServer(paramiko.SFTPServer):
+            def finish_subsystem(self):
+                super().finish_subsystem()
+                closed_events[-1].set()
+
+        active_channels = []
+
+        class _Server(paramiko.ServerInterface):
+            def check_auth_password(self, username, password):
+                return paramiko.AUTH_SUCCESSFUL
+
+            def check_channel_request(self, kind, chanid):
+                if kind == "session" and sum(1 for c in active_channels if not c.closed) < max_sessions:
+                    return paramiko.OPEN_SUCCEEDED
+                return paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
+
+            def check_channel_subsystem_request(self, channel, name):
+                if name == "sftp":
+                    active_channels.append(channel)
+                    closed_events.append(threading.Event())
+                    return super().check_channel_subsystem_request(channel, name)
+                return False
+
+        client_sock, server_sock = socket.socketpair()
+        self.addCleanup(client_sock.close)
+        server = paramiko.Transport(server_sock)
+        self.addCleanup(server.close)
+        host_key = paramiko.ECDSAKey.generate()
+        server.add_server_key(host_key)
+        server.set_subsystem_handler("sftp", _TrackedSFTPServer, _SFTP)
+        server.start_server(event=threading.Event(), server=_Server())
+        return client_sock, host_key, closed_events
+
+    def _cleanup_ssh_cache(self):
+        for client in list(smart_open.ssh._SSH.values()):
+            client.close()
+        smart_open.ssh._SSH.clear()
+
+    def test_closing_stream_closes_sftp_channel(self):
+        """Closing an SSH stream closes its SFTP channel immediately rather than exhausting MaxSessions."""
+        self.addCleanup(self._cleanup_ssh_cache)
+        smart_open.ssh._SSH.clear()
+        files = {
+            "/hello.txt": b"hello world",
+            "/hello.txt.gz": gzip.compress(b"compressed hello"),
+        }
+        client_sock, host_key, closed_events = self.serve_sftp(files, max_sessions=2)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            known_hosts = Path(tmp) / "known_hosts"
+            known_hosts.write_text(f"sftp-host {host_key.get_name()} {host_key.get_base64()}\n")
+            params = {
+                "known_hosts": str(known_hosts),
+                "connect_kwargs": {"sock": client_sock, "look_for_keys": False, "allow_agent": False},
+            }
+
+            # Keep f1..f5 bound in scope so closing must release channels without waiting for GC.
+            with smart_open.open("ssh://user:pass@sftp-host/hello.txt", "rb", transport_params=params) as f1:
+                assert f1.read() == b"hello world"
+            assert closed_events[-1].wait(timeout=5)
+
+            with smart_open.open(
+                "ssh://user:pass@sftp-host/hello.txt", "r", encoding="utf-8", transport_params=params
+            ) as f2:
+                assert f2.read() == "hello world"
+            assert closed_events[-1].wait(timeout=5)
+
+            with smart_open.open(
+                "ssh://user:pass@sftp-host/hello.txt.gz", "rb", transport_params=params
+            ) as f3:
+                assert f3.read() == b"compressed hello"
+            assert closed_events[-1].wait(timeout=5)
+
+            f4 = smart_open.open("ssh://user:pass@sftp-host/hello.txt", "rb", transport_params=params)
+            assert f4.read() == b"hello world"
+            f4.close()
+            f4.close()
+            assert closed_events[-1].wait(timeout=5)
+
+            f5 = None
+
+            def abort_mid_read():
+                nonlocal f5
+                with smart_open.open(
+                    "ssh://user:pass@sftp-host/hello.txt", "r", encoding="utf-8", transport_params=params
+                ) as f5:
+                    assert f5.read(5) == "hello"
+                    msg = "boom"
+                    raise RuntimeError(msg)
+
+            with pytest.raises(RuntimeError, match="boom"):
+                abort_mid_read()
+            assert closed_events[-1].wait(timeout=5)
+
+            with smart_open.ssh.open(
+                "/hello.txt", "rb", host="sftp-host", user="user", password="pass", **params
+            ) as f6:
+                assert f6.read() == b"hello world"
+            assert closed_events[-1].wait(timeout=5)
+
+            assert len(closed_events) == 6
+            assert all(f.closed for f in (f1, f2, f3, f4, f5, f6))
+
+    def test_failed_open_closes_sftp_channel(self):
+        """A failed sftp_client.open (e.g. missing file) closes its SFTP channel instead of leaking it."""
+        self.addCleanup(self._cleanup_ssh_cache)
+        smart_open.ssh._SSH.clear()
+        client_sock, host_key, closed_events = self.serve_sftp({}, max_sessions=1)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            known_hosts = Path(tmp) / "known_hosts"
+            known_hosts.write_text(f"sftp-host {host_key.get_name()} {host_key.get_base64()}\n")
+            params = {
+                "known_hosts": str(known_hosts),
+                "connect_kwargs": {"sock": client_sock, "look_for_keys": False, "allow_agent": False},
+            }
+
+            with pytest.raises(FileNotFoundError):
+                smart_open.open("ssh://user:pass@sftp-host/missing.txt", "rb", transport_params=params)
+            assert closed_events[-1].wait(timeout=5)
+
+            # A second attempt must succeed in opening a session channel under max_sessions=1.
+            with pytest.raises(FileNotFoundError):
+                smart_open.open("ssh://user:pass@sftp-host/missing2.txt", "rb", transport_params=params)
+            assert closed_events[-1].wait(timeout=5)
+            assert len(closed_events) == 2
 
 
 if __name__ == "__main__":
