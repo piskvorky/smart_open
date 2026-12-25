@@ -171,11 +171,18 @@ def _get_blob_client(
 class _RawReader:
     """Read an Azure Blob Storage file."""
 
-    def __init__(self, blob: azure.storage.blob.BlobClient, size: int, concurrency: int) -> None:
+    def __init__(
+        self,
+        blob: azure.storage.blob.BlobClient,
+        size: int,
+        concurrency: int,
+        download_kwargs: dict[str, Any] | None = None,
+    ) -> None:
         self._blob = blob
         self._size = size
         self._position = 0
         self._concurrency = concurrency
+        self._download_kwargs = download_kwargs or {}
 
     def seek(self, position: int) -> int:
         """Seek to the specified position (byte offset) in the Azure Blob Storage blob.
@@ -204,10 +211,15 @@ class _RawReader:
             #
             return b""
         if size == -1:
-            stream = self._blob.download_blob(offset=self._position, max_concurrency=self._concurrency)
+            stream = self._blob.download_blob(
+                offset=self._position, max_concurrency=self._concurrency, **self._download_kwargs
+            )
         else:
             stream = self._blob.download_blob(
-                offset=self._position, max_concurrency=self._concurrency, length=size
+                offset=self._position,
+                max_concurrency=self._concurrency,
+                length=size,
+                **self._download_kwargs,
             )
         logger.debug("reading with a max concurrency of %d", self._concurrency)
         if isinstance(stream, azure.storage.blob.StorageStreamDownloader):
@@ -257,12 +269,25 @@ class Reader(io.BufferedIOBase):
         if self._blob is None:
             msg = f"blob {blob} not found in {container}"
             raise azure.core.exceptions.ResourceNotFoundError(msg)
+        properties = self._blob.get_blob_properties()
         try:
-            self._size = self._blob.get_blob_properties()["size"]
+            self._size = properties["size"]
         except KeyError:
             self._size = 0
 
-        self._raw_reader: _RawReader | None = _RawReader(self._blob, self._size, max_concurrency)
+        #
+        # By default the SDK decodes each range by the Content-Encoding of the blob, but the size
+        # and our offsets count stored bytes.  Ask for the stored bytes: decompression happens at
+        # the filename layer.  Only pass this when needed, SDK versions below 12.23.0 reject it.
+        #
+        content_settings = properties.get("content_settings")
+        download_kwargs = {}
+        if content_settings and content_settings.content_encoding:
+            download_kwargs["decompress"] = False
+
+        self._raw_reader: _RawReader | None = _RawReader(
+            self._blob, self._size, max_concurrency, download_kwargs
+        )
         self._position = 0
         self._current_part = smart_open.bytebuffer.ByteBuffer(buffer_size)
         self._line_terminator = line_terminator
