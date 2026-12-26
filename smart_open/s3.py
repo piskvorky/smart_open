@@ -1080,7 +1080,7 @@ class MultipartWriter(io.BufferedIOBase):
                 UploadId=self._upload_id,
                 MultipartUpload=cast("CompletedMultipartUploadTypeDef", {"Parts": self._parts}),
             )
-            RETRY._do(partial)  # noqa: SLF001  # intra-package coupling
+            self._do_or_terminate(partial)
             logger.debug("%s: completed multipart upload", self)
         elif self._upload_id:
             #
@@ -1228,7 +1228,7 @@ class MultipartWriter(io.BufferedIOBase):
         # of a temporary connection problem, so this part needs to be
         # especially robust.
         #
-        upload = RETRY._do(functools.partial(self._send_part, part_num))  # noqa: SLF001  # intra-package coupling
+        upload = self._do_or_terminate(functools.partial(self._send_part, part_num))
 
         self._parts.append({"ETag": upload["ETag"], "PartNumber": part_num})
         logger.debug("%s: upload of part_num #%i finished", self, part_num)
@@ -1237,6 +1237,17 @@ class MultipartWriter(io.BufferedIOBase):
 
         self._buf.seek(0)
         self._buf.truncate(0)
+
+    def _do_or_terminate(self, partial: functools.partial[Any]) -> Any:
+        try:
+            return RETRY._do(partial)  # noqa: SLF001  # intra-package coupling
+        except BaseException:
+            # The caller sees this error, so close() (e.g. from __del__) must not complete the upload later
+            try:
+                self.terminate()
+            except Exception:
+                logger.exception("%s: failed to abort the multipart upload", self)
+            raise
 
     def _send_part(self, part_num: int) -> UploadPartOutputTypeDef:
         assert self._upload_id is not None  # noqa: S101  # only called during an active upload
