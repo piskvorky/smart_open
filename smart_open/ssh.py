@@ -130,7 +130,7 @@ class _SSHUri(TypedDict):
 
 def parse_uri(uri_as_string: str) -> _SSHUri:
     """Parse an ``ssh://``/``scp://``/``sftp://`` URI into connection components."""
-    split_uri = urllib.parse.urlsplit(uri_as_string)
+    split_uri = smart_open.utils.safe_urlsplit(uri_as_string)
     assert split_uri.scheme in SCHEMES  # noqa: S101  # internal precondition; misuse should crash loudly
     return {
         "scheme": split_uri.scheme,

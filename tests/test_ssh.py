@@ -369,6 +369,22 @@ class SSHOpen(unittest.TestCase):
         mock_fobj.prefetch.assert_not_called()
 
 
+@pytest.mark.parametrize("scheme", ["ssh", "scp", "sftp"])
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("report#2.csv", "/dir/report#2.csv"),
+        ("report?2.csv", "/dir/report?2.csv"),
+        ("report%232.csv", "/dir/report#2.csv"),
+        ("report%3F2.csv", "/dir/report?2.csv"),
+    ],
+)
+def test_parse_uri_keeps_question_marks_and_hashes(scheme, name, expected):
+    """A question mark or a hash is part of the file name, raw or percent-encoded."""
+    parsed_uri = smart_open.ssh.parse_uri(f"{scheme}://user@host/dir/{name}")
+    assert parsed_uri["uri_path"] == expected
+
+
 if __name__ == "__main__":
     logging.basicConfig(format="%(asctime)s : %(levelname)s : %(message)s", level=logging.DEBUG)
     unittest.main()
