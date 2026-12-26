@@ -688,7 +688,15 @@ class MultipartWriterTest(unittest.TestCase):
     def test_write_no_data_keeps_upload_options(self):
         """Does an empty file get the options passed for the multipart upload?"""
         options = {"ContentType": "text/csv", "Metadata": {"owner": "me"}, "ServerSideEncryption": "aws:kms"}
-        client_kwargs = {"S3.Client.create_multipart_upload": options}
+        client_kwargs = {
+            # put_object does not accept ChecksumType
+            "S3.Client.create_multipart_upload": {
+                **options,
+                "ContentType": "a/b",
+                "ChecksumType": "FULL_OBJECT",
+            },
+            "S3.Client.put_object": {"ContentType": "text/csv"},
+        }
         with smart_open.s3.open(BUCKET_NAME, WRITE_KEY_NAME, "wb", client_kwargs=client_kwargs):
             pass
 
@@ -705,7 +713,7 @@ class MultipartWriterTest(unittest.TestCase):
         fout = smart_open.s3.open(BUCKET_NAME, WRITE_KEY_NAME, "wb", client_kwargs=client_kwargs)
         with pytest.raises(botocore.exceptions.ClientError, match="PreconditionFailed"):
             fout.close()
-        fout.terminate()
+        assert fout.closed
 
         with smart_open.s3.open(BUCKET_NAME, WRITE_KEY_NAME, "rb") as fin:
             assert fin.read() == b"first"
