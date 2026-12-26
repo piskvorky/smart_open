@@ -29,6 +29,8 @@ import smart_open.utils
 from smart_open import constants
 
 if TYPE_CHECKING:
+    from types import TracebackType
+
     from _typeshed import ReadableBuffer, WriteableBuffer
 
     from smart_open._typing import TransportParams
@@ -326,6 +328,17 @@ class BufferedOutputBase(io.BufferedIOBase):
                 logger.debug("upload of last part #%i finished", self.parts)
         finally:
             super().close()
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> None:
+        """Close the writer on context exit, without uploading the buffered bytes when the block raised."""
+        if exc_type is not None:
+            self.lines = []  # parts that are already appended stay, WebHDFS cannot abort them
+        self.close()
 
 
 class WebHdfsException(Exception):  # noqa: N818  # public name

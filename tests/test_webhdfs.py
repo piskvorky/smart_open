@@ -96,6 +96,26 @@ def test_failed_last_part_is_uploaded_once():
     assert fout.closed
 
 
+@pytest.mark.parametrize(("min_part_size", "bodies"), [(5, [b"hello"]), (50, [])])
+@responses.activate
+def test_failed_with_block_uploads_nothing_more(min_part_size, bodies):
+    """Drop the buffered bytes when the block raises, because an append failed or because of the caller's data."""
+    url, datanode = "http://namenode:50070/webhdfs/v1/file", "http://datanode:50075/webhdfs/v1/file"
+    for method in (responses.PUT, responses.POST):
+        responses.add(method, url, status=307, headers={"location": datanode})
+    responses.add(responses.PUT, datanode, status=201)
+    responses.add(responses.POST, datanode, status=500)
+    params = {"min_part_size": min_part_size}
+    with (
+        pytest.raises((smart_open.webhdfs.WebHdfsException, TypeError)),
+        smart_open.open("webhdfs://namenode:50070/file", "wb", transport_params=params) as fout,
+    ):
+        fout.writelines([b"hello", None])
+    posts = [call.request for call in responses.calls if call.request.method == "POST"]
+    assert [request.body for request in posts if request.body] == bodies
+    assert fout.closed
+
+
 def test_failed_open_leaves_nothing_to_close(monkeypatch):
     """Let the garbage collector close a writer whose __init__ raised, without an ignored AttributeError."""
     unraisable = []
