@@ -632,20 +632,6 @@ class ReaderTest(unittest.TestCase):
             ) as fin:
                 assert b"".join(fin) == expected
 
-    def test_read_without_content_encoding(self):
-        """Is decompress left out for other blobs? SDK versions below 12.23.0 do not accept it."""
-        blob_name = f"test_read_without_content_encoding_{BLOB_NAME}"
-        put_to_container(blob_name, contents=b"hello")
-
-        fin = smart_open.azure.Reader(CONTAINER_NAME, blob_name, CLIENT)
-        with unittest.mock.patch.object(
-            fin._blob,
-            "download_blob",
-            wraps=fin._blob.download_blob,  # test reaches into private state
-        ) as mock:
-            assert fin.read() == b"hello"
-        assert "decompress" not in mock.call_args.kwargs
-
     def test_readline(self):
         """Readline."""
         content = b"englishman\nin\nnew\nyork\n"

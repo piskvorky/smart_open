@@ -4,17 +4,19 @@ Version 11.0.0 reads the stored bytes of Azure blobs that have a `Content-Encodi
 
 ## Azure ignores the Content-Encoding of a blob
 
-smart_open used to let the Azure SDK decode such blobs, which returned incomplete data without an error, or failed, when a blob was larger than `buffer_size`.
-Now it returns the stored bytes, like the S3, GCS and HTTP transports, and the `compression` parameter decides about decompression.
-Blobs with a matching extension, such as `.gz`, need no change.
-For other names, pass the compression yourself:
+Tracked in [#1054](https://github.com/piskvorky/smart_open/pull/1054).
+Blobs without a `Content-Encoding` need no change.
+smart_open used to let the Azure SDK decode blobs with a `Content-Encoding` such as `gzip`.
+That worked for a single `read()` and for blobs that fit in `buffer_size`, but streaming a larger blob lost data without an error, `seek()` failed, and a `.gz` blob raised `BadGzipFile`.
+Now smart_open returns the stored bytes, like the S3 and HTTP transports, and the `compression` parameter decides about decompression.
+If such a blob has no matching extension, pass the compression yourself:
 
 ```diff
 - fin = smart_open.open('azure://container/data.csv', transport_params={'client': client})
 + fin = smart_open.open('azure://container/data.csv', transport_params={'client': client}, compression='.gz')
 ```
 
-Reading a blob that has a `Content-Encoding` needs `azure-storage-blob>=12.23.0`.
+The `azure` extra now requires `azure-storage-blob>=12.23.0`, the first version that can return the stored bytes.
 
 # v10.0.0
 
