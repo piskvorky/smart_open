@@ -443,21 +443,11 @@ def open(  # noqa: PLR0913  # legacy public API; refactor in a dedicated PR
     return fileobj
 
 
-def _get(
-    client: S3Client,
-    bucket: str,
-    key: str,
-    version: str | None,
-    range_string: str | None,
-) -> dict[str, Any]:
+@contextlib.contextmanager
+def _client_error_as_oserror(bucket: str, key: str, version: str | None = None) -> Iterator[None]:
+    """Raise botocore's ClientError as the matching builtin exception, with the original as its backend_error."""
     try:
-        params: dict[str, Any] = {"Bucket": bucket, "Key": key}
-        if version:
-            params["VersionId"] = version
-        if range_string:
-            params["Range"] = range_string
-
-        return cast("dict[str, Any]", client.get_object(**params))
+        yield
     except botocore.client.ClientError as error:
         error_code = error.response.get("Error", {}).get("Code")
         wrapped_error = _ERROR_CLASSES.get(error_code, OSError)(
@@ -467,10 +457,27 @@ def _get(
         raise wrapped_error from error
 
 
+def _get(
+    client: S3Client,
+    bucket: str,
+    key: str,
+    version: str | None,
+    range_string: str | None,
+) -> dict[str, Any]:
+    params: dict[str, Any] = {"Bucket": bucket, "Key": key}
+    if version:
+        params["VersionId"] = version
+    if range_string:
+        params["Range"] = range_string
+
+    with _client_error_as_oserror(bucket, key, version):
+        return cast("dict[str, Any]", client.get_object(**params))
+
+
 def _unwrap_ioerror(ioe: OSError) -> dict[str, Any] | None:
     """Given an IOError from _get, return the 'Error' dictionary from botocore."""
     try:
-        return ioe.backend_error.response["Error"]  # ty: ignore[unresolved-attribute]  # set by _get
+        return ioe.backend_error.response["Error"]  # ty: ignore[unresolved-attribute]  # set by _client_error_as_oserror
     except (AttributeError, KeyError):
         return None
 
@@ -988,16 +995,13 @@ class MultipartWriter(io.BufferedIOBase):
 
         _initialize_boto3(self, client, client_kwargs, bucket, key)
 
-        try:
-            partial = functools.partial(
-                self._client.create_multipart_upload,
-                Bucket=bucket,
-                Key=key,
-            )
+        partial = functools.partial(
+            self._client.create_multipart_upload,
+            Bucket=bucket,
+            Key=key,
+        )
+        with _client_error_as_oserror(bucket, key):
             self._upload_id = RETRY._do(partial)["UploadId"]  # noqa: SLF001  # intra-package coupling
-        except botocore.client.ClientError as error:
-            msg = f"the bucket {bucket!r} does not exist, or is forbidden for access ({error!r})"
-            raise ValueError(msg) from error
 
         if writebuffer is None:
             self._buf = io.BytesIO()
@@ -1053,11 +1057,12 @@ class MultipartWriter(io.BufferedIOBase):
                 if name not in ("ChecksumType", "MpuObjectSize")  # not accepted by put_object
             }
             self.terminate()
-            functools.partial(self._client.put_object, **options)(
-                Bucket=self._bucket,
-                Key=self._key,
-                Body=b"",
-            )
+            with _client_error_as_oserror(self._bucket, self._key):
+                functools.partial(self._client.put_object, **options)(
+                    Bucket=self._bucket,
+                    Key=self._key,
+                    Body=b"",
+                )
             logger.debug("%s: wrote 0 bytes to imitate multipart upload", self)
         self._upload_id = None
 
@@ -1126,11 +1131,12 @@ class MultipartWriter(io.BufferedIOBase):
         logger.debug("%s: terminating multipart upload", self)
         # Cleared first: if the abort fails, close() (e.g. from __del__) must not complete the upload
         self._upload_id = None
-        self._client.abort_multipart_upload(
-            Bucket=self._bucket,
-            Key=self._key,
-            UploadId=upload_id,
-        )
+        with _client_error_as_oserror(self._bucket, self._key):
+            self._client.abort_multipart_upload(
+                Bucket=self._bucket,
+                Key=self._key,
+                UploadId=upload_id,
+            )
         logger.debug("%s: terminated multipart upload", self)
 
     #
@@ -1165,7 +1171,8 @@ class MultipartWriter(io.BufferedIOBase):
 
     def _do_or_terminate(self, partial: functools.partial[Any]) -> Any:
         try:
-            return RETRY._do(partial)  # noqa: SLF001  # intra-package coupling
+            with _client_error_as_oserror(self._bucket, self._key):
+                return RETRY._do(partial)  # noqa: SLF001  # intra-package coupling
         except BaseException:
             # The caller sees this error, so close() (e.g. from __del__) must not complete the upload later
             try:
@@ -1263,15 +1270,12 @@ class SinglepartWriter(io.BufferedIOBase):
 
         buf = self._writebuffer
         try:
-            self._client.put_object(
-                Bucket=self._bucket,
-                Key=self._key,
-                Body=buf,
-            )
-        except botocore.client.ClientError as e:
-            msg = f"the bucket {self._bucket!r} does not exist, or is forbidden for access ({e!r})"
-            raise ValueError(msg) from e
-        else:
+            with _client_error_as_oserror(self._bucket, self._key):
+                self._client.put_object(
+                    Bucket=self._bucket,
+                    Key=self._key,
+                    Body=buf,
+                )
             logger.debug("%s: direct upload finished", self)
         finally:
             buf.close()
