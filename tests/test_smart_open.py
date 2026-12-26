@@ -16,7 +16,6 @@ import logging
 import os
 import pathlib
 import tempfile
-import types
 import unittest
 from unittest import mock
 
@@ -2313,11 +2312,19 @@ def test_credentials_stay_out_of_debug_log(uri, transport, transport_params, sec
         assert secret not in caplog.text
 
 
-def test_colon_without_slashes_is_a_scheme_only_if_registered(monkeypatch):
-    """Outside of Windows, "results:v2.csv" is a file name and "hdfs:/path" is an HDFS URI."""
-    monkeypatch.setattr(smart_open_lib, "os", types.SimpleNamespace(name="posix"))
-    assert smart_open_lib._sniff_scheme("results:v2.csv") == ""
-    assert smart_open_lib._sniff_scheme("hdfs:/path") == "hdfs"
+@pytest.mark.parametrize(
+    ("uri", "expected"),
+    [
+        ("results:v2.csv", ""),
+        ("C:\\data[1].txt", ""),
+        ("hdfs:/path", "hdfs"),
+        ("nodeps:path", "nodeps"),
+    ],
+)
+def test_sniff_scheme_without_slashes(monkeypatch, uri, expected):
+    """On every platform, the text before a colon is a scheme only if smart_open knows it."""
+    monkeypatch.setitem(smart_open.transport._ERRORS, "nodeps", "nodeps")
+    assert smart_open_lib._sniff_scheme(uri) == expected
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows does not allow a colon in a file name")

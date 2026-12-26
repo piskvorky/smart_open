@@ -13,8 +13,6 @@ import collections
 import contextlib
 import locale
 import logging
-import os
-import os.path
 import pathlib
 import urllib.parse
 from typing import IO, TYPE_CHECKING, Any, BinaryIO, Literal, TextIO, cast, overload
@@ -43,22 +41,14 @@ DEFAULT_ENCODING = locale.getpreferredencoding(do_setlocale=False)
 
 def _sniff_scheme(uri_as_string: str) -> str:
     """Returns the scheme of the URL only, as a string."""
-    #
-    # urlsplit doesn't work on Windows -- it parses the drive as the scheme...
-    # no protocol given => assume a local file
-    #
-    if os.name == "nt" and "://" not in uri_as_string:
-        uri_as_string = "file://" + uri_as_string
-
     scheme = urllib.parse.urlsplit(uri_as_string).scheme
-
     #
-    # A colon is legal in a file name, so without "://" only a known scheme counts
+    # A colon is legal in a local file name and follows a Windows drive letter,
+    # so without "://" only a known scheme counts, e.g. hdfs:/path
     #
-    known = scheme in transport._REGISTRY or scheme in transport._ERRORS  # noqa: SLF001  # sibling module
-    if "://" not in uri_as_string and not known:
-        return transport.NO_SCHEME
-    return scheme
+    if "://" in uri_as_string or scheme in transport._REGISTRY or scheme in transport._ERRORS:  # noqa: SLF001  # intra-package coupling
+        return scheme
+    return transport.NO_SCHEME
 
 
 def parse_uri(uri_as_string: str) -> tuple[Any, ...]:
