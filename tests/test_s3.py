@@ -703,7 +703,7 @@ class MultipartWriterTest(unittest.TestCase):
 
         client_kwargs = {"S3.Client.complete_multipart_upload": {"IfNoneMatch": "*"}}
         fout = smart_open.s3.open(BUCKET_NAME, WRITE_KEY_NAME, "wb", client_kwargs=client_kwargs)
-        with pytest.raises(botocore.exceptions.ClientError, match="PreconditionFailed"):
+        with pytest.raises(OSError, match="PreconditionFailed"):
             fout.close()
         assert fout.closed
 
@@ -745,13 +745,13 @@ class MultipartWriterTest(unittest.TestCase):
         """Nonexisting bucket."""
         expected = "выйду ночью в поле с конём".encode()  # noqa: RUF001  # fixture deliberately uses Cyrillic characters
         with (
-            pytest.raises(ValueError, match="does not exist"),
+            pytest.raises(FileNotFoundError, match="The specified bucket does not exist"),
             smart_open.s3.open("thisbucketdoesntexist", "mykey", "wb") as fout,
         ):
             fout.write(expected)
 
         with (
-            pytest.raises(ValueError, match="does not exist"),
+            pytest.raises(FileNotFoundError, match="The specified bucket does not exist"),
             smart_open.s3.open("thisbucketdoesntexist", "mykey", "wb", multipart_upload=False) as fout,
         ):
             fout.write(expected)
@@ -999,6 +999,33 @@ def test_multipart_writer_failed_request_never_completes(request_name, method, a
         smart_open.s3.open(BUCKET_NAME, WRITE_KEY_NAME, "rb")
 
 
+@pytest.mark.parametrize(
+    ("request_name", "data", "multipart_upload"),
+    [
+        ("create_multipart_upload", b"data", True),
+        ("upload_part", b"data", True),
+        ("complete_multipart_upload", b"data", True),
+        ("abort_multipart_upload", b"", True),
+        ("put_object", b"", True),
+        ("put_object", b"data", False),
+    ],
+)
+@mock_s3
+def test_failed_write_raises_os_error(request_name, data, multipart_upload):
+    """Raise the same exceptions as reads do, whichever request of the write fails."""
+    client = _resource("s3").meta.client
+    client.create_bucket(Bucket=BUCKET_NAME)
+    denied = botocore.exceptions.ClientError({"Error": {"Code": "AccessDenied"}}, request_name)
+    params = {"client": client, "multipart_upload": multipart_upload}
+    with (
+        mock.patch.object(client, request_name, side_effect=denied),
+        pytest.raises(PermissionError, match="AccessDenied") as caught,
+        smart_open.open(f"s3://{BUCKET_NAME}/{WRITE_KEY_NAME}", "wb", transport_params=params) as fout,
+    ):
+        fout.write(data)
+    assert caught.value.backend_error is caught.value.__cause__ is denied
+
+
 @mock_s3
 def test_multipart_writer_failed_abort_keeps_first_error():
     """Raise the error that made the upload fail, not the error of the abort that follows it."""
@@ -1117,7 +1144,7 @@ class SinglepartWriterTest(unittest.TestCase):
         """Nonexisting bucket."""
         expected = "выйду ночью в поле с конём".encode()  # noqa: RUF001  # fixture deliberately uses Cyrillic characters
         with (
-            pytest.raises(ValueError, match="does not exist, or is forbidden for access"),
+            pytest.raises(FileNotFoundError, match="The specified bucket does not exist"),
             smart_open.s3.open("thisbucketdoesntexist", "mykey", "wb", multipart_upload=False) as fout,
         ):
             fout.write(expected)
@@ -1129,7 +1156,7 @@ class SinglepartWriterTest(unittest.TestCase):
 
         client_kwargs = {"S3.Client.put_object": {"IfNoneMatch": "*"}}
         with (
-            pytest.raises(ValueError, match="PreconditionFailed"),
+            pytest.raises(OSError, match="PreconditionFailed"),
             smart_open.s3.open(
                 BUCKET_NAME, WRITE_KEY_NAME, "wb", multipart_upload=False, client_kwargs=client_kwargs
             ) as fout,
