@@ -56,7 +56,7 @@ def test_check_kwargs():
         ("s3://bucket/key", ("s3", "bucket", "/key", "", "")),
         ("s3://bucket/key?", ("s3", "bucket", "/key?", "", "")),
         ("s3://bucket/???", ("s3", "bucket", "/???", "", "")),
-        ("https://host/path?foo=bar", ("https", "host", "/path", "foo=bar", "")),
+        ("sftp://user@host/a?b#c", ("sftp", "user@host", "/a?b#c", "", "")),
     ],
 )
 def test_safe_urlsplit(url, expected):
