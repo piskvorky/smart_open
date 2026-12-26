@@ -1088,14 +1088,19 @@ class MultipartWriter(io.BufferedIOBase):
             # did not validate against our published schema" when the input is
             # completely empty => abort the upload, no file created.
             #
-            # We work around this by creating an empty file explicitly.
+            # We work around this by creating an empty file explicitly, with
+            # the options of the multipart upload. An empty part is no
+            # alternative: some S3 compatible servers, e.g. Garage, reject it.
             #
-            self._client.abort_multipart_upload(
-                Bucket=self._bucket,
-                Key=self._key,
-                UploadId=self._upload_id,
-            )
-            self._client.put_object(
+            client_kwargs = cast("_ClientWrapper", self._client).kwargs
+            options = {
+                name: value
+                for method in ("create_multipart_upload", "complete_multipart_upload", "put_object")
+                for name, value in client_kwargs.get(f"S3.Client.{method}", {}).items()
+                if name not in ("ChecksumType", "MpuObjectSize")  # not accepted by put_object
+            }
+            self.terminate()
+            functools.partial(self._client.put_object, **options)(
                 Bucket=self._bucket,
                 Key=self._key,
                 Body=b"",

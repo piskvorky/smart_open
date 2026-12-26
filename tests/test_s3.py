@@ -701,6 +701,39 @@ class MultipartWriterTest(unittest.TestCase):
 
         assert output == []
 
+    def test_write_no_data_keeps_upload_options(self):
+        """Does an empty file get the options passed for the multipart upload?"""
+        options = {"ContentType": "text/csv", "Metadata": {"owner": "me"}, "ServerSideEncryption": "aws:kms"}
+        client_kwargs = {
+            # put_object does not accept ChecksumType
+            "S3.Client.create_multipart_upload": {
+                **options,
+                "ContentType": "a/b",
+                "ChecksumType": "FULL_OBJECT",
+            },
+            "S3.Client.put_object": {"ContentType": "text/csv"},
+        }
+        with smart_open.s3.open(BUCKET_NAME, WRITE_KEY_NAME, "wb", client_kwargs=client_kwargs):
+            pass
+
+        head = _resource("s3").meta.client.head_object(Bucket=BUCKET_NAME, Key=WRITE_KEY_NAME)
+        assert head["ContentLength"] == 0
+        assert {name: head.get(name) for name in options} == options
+
+    def test_write_no_data_does_not_replace_existing_file(self):
+        """Does an empty file respect a request not to overwrite?"""
+        with smart_open.s3.open(BUCKET_NAME, WRITE_KEY_NAME, "wb") as fout:
+            fout.write(b"first")
+
+        client_kwargs = {"S3.Client.complete_multipart_upload": {"IfNoneMatch": "*"}}
+        fout = smart_open.s3.open(BUCKET_NAME, WRITE_KEY_NAME, "wb", client_kwargs=client_kwargs)
+        with pytest.raises(botocore.exceptions.ClientError, match="PreconditionFailed"):
+            fout.close()
+        assert fout.closed
+
+        with smart_open.s3.open(BUCKET_NAME, WRITE_KEY_NAME, "rb") as fin:
+            assert fin.read() == b"first"
+
     def test_gzip(self):
         """Gzip."""
         expected = "а не спеть ли мне песню... о любви".encode()  # noqa: RUF001  # fixture deliberately uses Cyrillic characters
