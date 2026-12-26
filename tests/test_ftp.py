@@ -1,4 +1,5 @@
 import ftplib
+import inspect
 import socket
 from unittest.mock import Mock
 
@@ -30,7 +31,7 @@ def test_failed_ftp_connection_closes_control_socket(monkeypatch, operation):
     getattr(connection, operation).side_effect = ftplib.error_perm("denied")  # noqa: S321  # constructing a test exception
     monkeypatch.setattr(smart_open.ftp, "FTP", Mock(return_value=connection))  # mocked FTP construction
     with pytest.raises(ftplib.error_perm, match="denied"):
-        smart_open.ftp._connect("host", "user", 21, "password", secure_connection=False, transport_params={})
+        smart_open.ftp._connect("host", "user", 21, "password", secure_connection=False)
     connection.close.assert_called_once()
 
 
@@ -82,10 +83,20 @@ def test_supported_transport_params_do_not_warn(monkeypatch, caplog):
     assert not caplog.records
 
 
-def test_unsupported_transport_params_warn_once(monkeypatch, caplog):
-    """Log an unsupported parameter a single time."""
-    monkeypatch.setattr(smart_open.ftp, "FTP", Mock())
-    smart_open.ftp.open_uri("ftp://user:pass@host/file", "rb", {"unknown": 1})
+@pytest.mark.parametrize("name", ["unknown", "host"])
+def test_unsupported_transport_params_warn_once(monkeypatch, caplog, name):
+    """Ignore a parameter that is unknown or that the URI sets, and log it a single time."""
+    ftp_client = Mock()
+    monkeypatch.setattr(smart_open.ftp, "FTP", ftp_client)
+    smart_open.ftp.open_uri("ftp://user:pass@host/file", "rb", {name: "other"})
+    ftp_client.return_value.connect.assert_called_once_with("host", 21)
     assert [record.getMessage() for record in caplog.records] == [
-        "ignoring unsupported ftp keyword arguments: ['unknown']"
+        f"ignoring unsupported keyword arguments: ['{name}']"
     ]
+
+
+@pytest.mark.parametrize("name", ["timeout", "source_address", "encoding"])
+def test_keyword_defaults_match_ftplib(name):
+    """Leaving out a keyword argument is the same as not passing it to ftplib."""
+    ours, theirs = (inspect.signature(f).parameters[name] for f in (smart_open.ftp.open, ftplib.FTP))
+    assert ours.default == theirs.default
