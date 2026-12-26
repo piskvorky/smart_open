@@ -2186,22 +2186,6 @@ def test_abort_when_outer_exit_fails(extension):
         assert client.list_multipart_uploads(Bucket="test-bucket").get("Uploads", []) == []
 
 
-@pytest.mark.parametrize("key", ["key.txt", "key.txt.gz"])
-@mock_s3
-def test_to_boto3(key):
-    """Promote to_boto3 to the text and gzip wrappers, and warn on the line that calls it."""
-    resource = _resource("s3")
-    resource.create_bucket(Bucket="mybucket")
-    for mode in ("w", "r"):
-        with (
-            smart_open.open(f"s3://mybucket/{key}", mode) as fobj,
-            pytest.warns(DeprecationWarning, match="removed in smart_open 11") as caught,
-        ):
-            obj = fobj.to_boto3(resource)
-        assert (obj.bucket_name, obj.key) == ("mybucket", key)
-        assert [warning.filename for warning in caught] == [__file__]
-
-
 @pytest.mark.parametrize("name", ["file.txt", "file.txt.gz"])
 @pytest.mark.parametrize(
     ("argument", "expected"), [({"encoding": "utf-8"}, "text"), ({"errors": "ignore"}, b"text")]

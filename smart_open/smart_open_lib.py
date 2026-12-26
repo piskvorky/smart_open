@@ -123,7 +123,7 @@ def open(
 ) -> IO[Any]: ...
 
 
-def open(  # noqa: C901, PLR0912, PLR0913  # legacy public API; refactor in a dedicated PR
+def open(  # noqa: C901, PLR0913  # legacy public API; refactor in a dedicated PR
     uri: Uri,
     mode: str = "r",
     buffering: int = -1,
@@ -289,17 +289,6 @@ def open(  # noqa: C901, PLR0912, PLR0913  # legacy public API; refactor in a de
         else:
             decoded = decompressed
         on_failure.pop_all()
-
-    #
-    # There are some useful methods in the binary readers, e.g. to_boto3, that get
-    # hidden by the multiple layers of wrapping we just performed.  Promote
-    # them so they are visible to the user.
-    #
-    if decoded != binary:
-        promoted_attrs = ["to_boto3"]
-        for attr in promoted_attrs:
-            with contextlib.suppress(AttributeError):
-                setattr(decoded, attr, getattr(binary, attr))
 
     return cast("IO[Any]", so_utils.FileLikeProxy(decoded, binary))
 
