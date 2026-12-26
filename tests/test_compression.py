@@ -9,6 +9,8 @@ import gzip
 import io
 import lzma
 import sys
+import warnings
+from unittest import mock
 
 import pytest
 
@@ -93,3 +95,26 @@ def test_open_registered_uppercase_extension(tmp_path, monkeypatch):
     path.write_bytes(gzip.compress(plain))
     with smart_open.open(path, "rb", compression=".FOO") as fin:
         assert fin.read() == plain
+
+
+@pytest.mark.parametrize(
+    ("content_encoding", "compression", "filename", "expected"),
+    [
+        ("gzip", "infer_from_extension", "file.csv", 1),
+        ("gzip", "infer_from_extension", "file.csv.gz", 0),
+        ("gzip", ".gz", "file.csv", 0),
+        ("gzip", "disable", "file.csv", 0),
+        ("identity", "infer_from_extension", "file.csv", 0),
+        ("", "infer_from_extension", "file.csv", 0),
+        (None, "infer_from_extension", "file.csv", 0),
+        (mock.Mock(), "infer_from_extension", "file.csv", 0),
+    ],
+)
+def test_warns_when_an_encoded_file_is_not_decompressed(content_encoding, compression, filename, expected):
+    """Warn only when nobody decided about the compression of a file that says it is compressed."""
+    fileobj = io.BytesIO(gzip.compress(plain))
+    fileobj.content_encoding = content_encoding
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        smart_open.compression.compression_wrapper(fileobj, "rb", compression, filename=filename)
+    assert len(caught) == expected

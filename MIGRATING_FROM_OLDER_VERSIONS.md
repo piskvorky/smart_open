@@ -29,7 +29,7 @@ Blobs without a `Content-Encoding` need no change.
 smart_open used to let the Azure and GCS libraries decode blobs with a `Content-Encoding` such as `gzip`.
 That worked for a single `read()` and for small blobs, but streaming a larger blob lost data without an error, `seek()` failed, and a `.gz` blob raised `BadGzipFile`.
 Now smart_open returns the stored bytes, like the other transports, and the `compression` parameter decides about decompression.
-If such a blob has no matching extension, pass the compression yourself:
+If such a blob has no matching extension, smart_open warns about it. Pass the compression yourself, or `compression='disable'` to get the stored bytes without the warning:
 
 ```diff
 - fin = smart_open.open('gcs://bucket/data.csv')

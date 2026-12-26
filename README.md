@@ -273,6 +273,9 @@ It was a bright cold day in Apri
 
 ```
 
+Only the file extension and `compression` count, a `Content-Encoding` is ignored.
+For GCS and Azure, `smart_open` warns when a blob has one and is not decompressed.
+
 To forward per-call options to the compression library (e.g. lower gzip's
 default `compresslevel` of 9 for faster writes), pass `compression_kwargs`:
 

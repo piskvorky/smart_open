@@ -636,6 +636,10 @@ class ReaderTest(unittest.TestCase):
                 uri, "rb", compression=compression, transport_params=transport_params
             ) as fin:
                 assert b"".join(fin) == expected
+        with pytest.warns(UserWarning, match="Content-Encoding 'gzip'"):
+            fin = smart_open.open(uri, "rb", transport_params=transport_params)
+        with fin:
+            assert gzip.decompress(fin.read()) == expected
 
     def test_readline(self):
         """Readline."""
