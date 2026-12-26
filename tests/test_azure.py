@@ -16,7 +16,6 @@ import uuid
 from collections import OrderedDict
 from typing import Literal
 
-import azure.common
 import azure.core.exceptions
 import azure.storage.blob
 import pytest
@@ -396,7 +395,7 @@ def put_to_container(blob_name, contents, num_attempts=12, sleep_time=5):
         try:
             container_client = get_container_client()
             container_client.upload_blob(blob_name, contents)
-        except azure.common.AzureHttpError:  # noqa: PERF203  # try/except in test loop
+        except azure.core.exceptions.ResourceNotFoundError:
             logger.exception("caught error, retrying")
             time.sleep(sleep_time)
         else:
@@ -416,7 +415,7 @@ def tearDownModule():
     try:
         container_client = get_container_client()
         container_client.delete_container()
-    except azure.common.AzureHttpError:
+    except azure.core.exceptions.ResourceNotFoundError:
         pass
 
 
