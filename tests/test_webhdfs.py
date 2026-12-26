@@ -58,15 +58,39 @@ def test_rejects_parameters_smart_open_sets(uri, mode):
         ("webhdfs://namenode:50070/dir/file..txt", "http://namenode:50070/webhdfs/v1/dir/file..txt"),
         ("webhdfs://namenode:50070/dir/..\\..\\file", "http://namenode:50070/webhdfs/v1/dir/..%5C..%5Cfile"),
         ("webhdfs://namenode:50070/file?user.name=alice", "http://namenode:50070/webhdfs/v1/file"),
+        ("webhdfs://namenode:50070/dir/a#b.txt", "http://namenode:50070/webhdfs/v1/dir/a%23b.txt"),
+        (
+            "webhdfs://alice@namenode:50070/file?a=1#2",
+            "http://namenode:50070/webhdfs/v1/file?a=1%232&user.name=alice",
+        ),
     ],
-    ids=["dots_in_name", "backslash_in_name", "user_name_without_username"],
+    ids=["dots_in_name", "backslash_in_name", "user_name_without_username", "hash_in_name", "hash_in_query"],
 )
 @responses.activate
 def test_allows_paths_and_parameters_that_stay_put(uri, url):
-    """Dots and backslashes are part of a name, and user.name is the only user without a username in the URI."""
-    responses.add(responses.GET, url, body=b"hello")
+    """Dots, backslashes and hashes are part of a name, and user.name is the only user without a username in the URI."""
+    responses.add(responses.GET, url.partition("?")[0], body=b"hello")
     with smart_open.webhdfs.open(uri, "rb") as fin:
+        assert responses.calls[0].request.url.startswith(url)
         assert fin.read() == b"hello"
+
+
+@responses.activate
+def test_failed_last_part_is_uploaded_once():
+    """Mark the writer closed when close() raises, because closing it again would append the last part again."""
+    url, datanode = "http://namenode:50070/webhdfs/v1/file", "http://datanode:50075/webhdfs/v1/file"
+    for method in (responses.PUT, responses.POST):
+        responses.add(method, url, status=307, headers={"location": datanode})
+    responses.add(responses.PUT, datanode, status=201)
+    responses.add(responses.POST, datanode, status=500)
+    with (
+        pytest.raises(smart_open.webhdfs.WebHdfsException),
+        smart_open.open("webhdfs://namenode:50070/file", "wb") as fout,
+    ):
+        fout.write(b"hello")
+    posts = [call.request for call in responses.calls if call.request.method == "POST"]
+    assert [request.body for request in posts if request.body] == [b"hello"]
+    assert fout.closed
 
 
 @pytest.mark.parametrize("params", [{}, {"timeout": 7}])

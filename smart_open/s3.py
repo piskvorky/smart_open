@@ -46,7 +46,7 @@ if TYPE_CHECKING:
     from _typeshed import WriteableBuffer
     from botocore.response import StreamingBody
     from mypy_boto3_s3.client import S3Client
-    from mypy_boto3_s3.type_defs import CompletedMultipartUploadTypeDef
+    from mypy_boto3_s3.type_defs import CompletedMultipartUploadTypeDef, UploadPartOutputTypeDef
     from typing_extensions import Buffer, Self
 
     from smart_open._typing import TransportParams
@@ -700,14 +700,19 @@ class _SeekableRawReader:
         #
         def retry_read(attempts: tuple[int, ...] = (1, 2, 4, 8, 16)) -> bytes:
             for seconds in attempts:
-                if self.closed:
+                reopened = self.closed
+                if reopened:
                     self._open_body()
                 body = self._body
                 assert body is not None  # noqa: S101  # _open_body (re)opens the body when closed
+                assert self._content_length is not None  # noqa: S101  # _open_body populates _content_length
                 try:
-                    if size_limit == inf:
-                        return body.read()
-                    return body.read(size - binary_collected.tell())
+                    binary = body.read() if size_limit == inf else body.read(size - binary_collected.tell())
+                    remaining = self._content_length - self._position
+                    if binary or not reopened or remaining <= 0:
+                        return binary
+                    # a new body is empty before the end of the object, which botocore misses without a Content-Length
+                    raise botocore.exceptions.IncompleteReadError(actual_bytes=0, expected_bytes=remaining)
                 except (
                     ConnectionResetError,
                     botocore.exceptions.BotoCoreError,
@@ -1083,14 +1088,19 @@ class MultipartWriter(io.BufferedIOBase):
             # did not validate against our published schema" when the input is
             # completely empty => abort the upload, no file created.
             #
-            # We work around this by creating an empty file explicitly.
+            # We work around this by creating an empty file explicitly, with
+            # the options of the multipart upload. An empty part is no
+            # alternative: some S3 compatible servers, e.g. Garage, reject it.
             #
-            self._client.abort_multipart_upload(
-                Bucket=self._bucket,
-                Key=self._key,
-                UploadId=self._upload_id,
-            )
-            self._client.put_object(
+            client_kwargs = cast("_ClientWrapper", self._client).kwargs
+            options = {
+                name: value
+                for method in ("create_multipart_upload", "complete_multipart_upload", "put_object")
+                for name, value in client_kwargs.get(f"S3.Client.{method}", {}).items()
+                if name not in ("ChecksumType", "MpuObjectSize")  # not accepted by put_object
+            }
+            self.terminate()
+            functools.partial(self._client.put_object, **options)(
                 Bucket=self._bucket,
                 Key=self._key,
                 Body=b"",
@@ -1211,7 +1221,6 @@ class MultipartWriter(io.BufferedIOBase):
             self._buf.tell(),
             self._total_bytes / 1024.0**3,
         )
-        self._buf.seek(0)
 
         #
         # Network problems in the middle of an upload are particularly
@@ -1219,16 +1228,7 @@ class MultipartWriter(io.BufferedIOBase):
         # of a temporary connection problem, so this part needs to be
         # especially robust.
         #
-        upload = RETRY._do(  # noqa: SLF001  # intra-package coupling
-            functools.partial(
-                self._client.upload_part,
-                Bucket=self._bucket,
-                Key=self._key,
-                UploadId=self._upload_id,
-                PartNumber=part_num,
-                Body=self._buf,
-            )
-        )
+        upload = RETRY._do(functools.partial(self._send_part, part_num))  # noqa: SLF001  # intra-package coupling
 
         self._parts.append({"ETag": upload["ETag"], "PartNumber": part_num})
         logger.debug("%s: upload of part_num #%i finished", self, part_num)
@@ -1237,6 +1237,17 @@ class MultipartWriter(io.BufferedIOBase):
 
         self._buf.seek(0)
         self._buf.truncate(0)
+
+    def _send_part(self, part_num: int) -> UploadPartOutputTypeDef:
+        assert self._upload_id is not None  # noqa: S101  # only called during an active upload
+        self._buf.seek(0)  # a failed attempt may have read the buffer already
+        return self._client.upload_part(
+            Bucket=self._bucket,
+            Key=self._key,
+            UploadId=self._upload_id,
+            PartNumber=part_num,
+            Body=self._buf,
+        )
 
     def __enter__(self) -> Self:
         """Enter the multipart writer context manager."""

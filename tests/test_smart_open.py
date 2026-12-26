@@ -14,6 +14,7 @@ import hashlib
 import io
 import logging
 import os
+import pathlib
 import tempfile
 import unittest
 from unittest import mock
@@ -580,6 +581,20 @@ def test_windows_file_uri(tmp_path, extension):
     path.write_bytes(gzip.compress(SAMPLE_BYTES) if extension else SAMPLE_BYTES)
     with smart_open.open(path.as_uri(), "rb") as stream:
         assert stream.read() == SAMPLE_BYTES
+
+
+@pytest.mark.parametrize("prefix", ["", "file://"])
+@pytest.mark.parametrize("name", ["data[1].txt", "data[1].txt.gz", "data\uff1a1.txt"])
+def test_local_file_name_invalid_as_url_host(tmp_path, monkeypatch, prefix, name):
+    """Like the built-in open, accept file names that urlsplit rejects as a host."""
+    monkeypatch.chdir(tmp_path)
+    for path in (name, tmp_path / name):
+        with smart_open.open(f"{prefix}{path}", "wb") as fout:
+            fout.write(SAMPLE_BYTES)
+        assert (tmp_path / name).exists()
+        with smart_open.open(f"{prefix}{path}", "rb") as fin:
+            assert fin.read() == SAMPLE_BYTES
+        (tmp_path / name).unlink()
 
 
 class SmartOpenHttpTest(unittest.TestCase):
@@ -2309,6 +2324,33 @@ def test_credentials_stay_out_of_debug_log(uri, transport, transport_params, sec
     mock_transport.assert_called_once()
     for secret in secrets:
         assert secret not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("uri", "expected"),
+    [
+        ("results:v2.csv", ""),
+        ("C:\\data[1].txt", ""),
+        ("hdfs:/path", "hdfs"),
+        ("nodeps:path", "nodeps"),
+    ],
+)
+def test_sniff_scheme_without_slashes(monkeypatch, uri, expected):
+    """On every platform, the text before a colon is a scheme only if smart_open knows it."""
+    monkeypatch.setitem(smart_open.transport._ERRORS, "nodeps", "nodeps")
+    assert smart_open_lib._sniff_scheme(uri) == expected
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows does not allow a colon in a file name")
+@pytest.mark.parametrize("path_type", [str, pathlib.Path])
+def test_open_relative_file_name_with_colon(tmp_path, monkeypatch, path_type):
+    """Like the built-in open, write and read a relative file name that contains a colon."""
+    monkeypatch.chdir(tmp_path)
+    with smart_open.open(path_type("results:v2.csv"), "w") as fout:
+        fout.write(SAMPLE_TEXT)
+    assert (tmp_path / "results:v2.csv").read_text() == SAMPLE_TEXT
+    with smart_open.open(path_type("results:v2.csv")) as fin:
+        assert fin.read() == SAMPLE_TEXT
 
 
 if __name__ == "__main__":

@@ -120,7 +120,7 @@ def _convert_to_http_uri(webhdfs_url: str) -> str:
     Raises:
         ValueError: If the URI has both a username and a ``user.name`` query parameter.
     """
-    split_uri = urllib.parse.urlsplit(webhdfs_url)
+    split_uri = urllib.parse.urlsplit(webhdfs_url, allow_fragments=False)
     netloc = split_uri.netloc.rpartition("@")[2]
     query = split_uri.query
     if split_uri.username:
@@ -134,7 +134,8 @@ def _convert_to_http_uri(webhdfs_url: str) -> str:
             + urllib.parse.quote(urllib.parse.unquote(split_uri.username))
         )
 
-    return urllib.parse.urlunsplit(("http", netloc, "/webhdfs/v1" + split_uri.path, query, ""))
+    http_uri = urllib.parse.urlunsplit(("http", netloc, "/webhdfs/v1" + split_uri.path, query, ""))
+    return http_uri.replace("#", "%23")  # WebHDFS URIs have no fragment
 
 
 #
@@ -312,17 +313,19 @@ class BufferedOutputBase(io.BufferedIOBase):
         """Flush any remaining buffered bytes to WebHDFS and close the stream."""
         if self.closed:
             return
-        buff = b"".join(self.lines)
-        if buff:
-            logger.info(
-                "uploading last part #%i, %i bytes (total %.3fGiB)",
-                self.parts,
-                len(buff),
-                self.total_size / 1024.0**3,
-            )
-            self._upload(buff)
-            logger.debug("upload of last part #%i finished", self.parts)
-        super().close()
+        try:
+            buff = b"".join(self.lines)
+            if buff:
+                logger.info(
+                    "uploading last part #%i, %i bytes (total %.3fGiB)",
+                    self.parts,
+                    len(buff),
+                    self.total_size / 1024.0**3,
+                )
+                self._upload(buff)
+                logger.debug("upload of last part #%i finished", self.parts)
+        finally:
+            super().close()
 
 
 class WebHdfsException(Exception):  # noqa: N818  # public name
