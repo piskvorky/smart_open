@@ -236,6 +236,7 @@ class BufferedOutputBase(io.BufferedIOBase):
     name: str
 
     def __init__(self, uri: str, min_part_size: int = MIN_PART_SIZE, timeout: float | None = None) -> None:
+        self.lines: list[bytes] = []  # first, so `close` works if __init__ fails and __del__ runs
         _validate_http_uri(uri)
         self._uri = uri
         self.min_part_size = min_part_size
@@ -251,7 +252,6 @@ class BufferedOutputBase(io.BufferedIOBase):
         )
         if not response.status_code == httplib.CREATED:
             raise WebHdfsException.from_response(response)
-        self.lines: list[bytes] = []
         self.parts = 0
         self.chunk_bytes = 0
         self.total_size = 0

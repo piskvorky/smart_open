@@ -5,6 +5,9 @@
 # from the MIT License (MIT).
 #
 
+import gc
+import sys
+
 import pytest
 import responses
 
@@ -91,6 +94,16 @@ def test_failed_last_part_is_uploaded_once():
     posts = [call.request for call in responses.calls if call.request.method == "POST"]
     assert [request.body for request in posts if request.body] == [b"hello"]
     assert fout.closed
+
+
+def test_failed_open_leaves_nothing_to_close(monkeypatch):
+    """Let the garbage collector close a writer whose __init__ raised, without an ignored AttributeError."""
+    unraisable = []
+    monkeypatch.setattr(sys, "unraisablehook", unraisable.append)
+    with pytest.raises(ValueError, match="parent directory reference not allowed"):
+        smart_open.open("webhdfs://namenode:50070/../file", "wb")
+    gc.collect()
+    assert not unraisable
 
 
 @pytest.mark.parametrize("params", [{}, {"timeout": 7}])
