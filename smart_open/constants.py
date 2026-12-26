@@ -20,8 +20,6 @@ APPEND_BINARY: Final = "ab"
 # APPEND_BINARY intentionally excluded: only Azure supports it, other transports should error.
 BINARY_MODES: Final = (READ_BINARY, WRITE_BINARY)
 
-BINARY_NEWLINE: Final = b"\n"
-
 WHENCE_START: Final = 0
 
 WHENCE_CURRENT: Final = 1

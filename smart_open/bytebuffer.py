@@ -152,56 +152,42 @@ class ByteBuffer:
         self._bytes += new_bytes
         return len(new_bytes)
 
-    def readline(
-        self,
-        terminator: bytes,
-        limit: int | None = -1,
-        fill: Callable[[], object] | None = None,
-    ) -> bytes:
+    def readline(self, limit: int | None = -1, fill: Callable[[], object] | None = None) -> bytes:
         """Read a line from this buffer efficiently.
 
         A line is a contiguous sequence of bytes that ends with either:
 
-        1. The ``terminator`` bytes
+        1. A newline
         2. ``limit`` bytes, if ``limit`` is not negative
         3. The end of the buffer itself, or with ``fill``, the end of the source
 
         Args:
-            terminator: The line terminator bytes.
             limit: Maximum number of bytes to return. If negative or None, no limit.
             fill: Called when the buffer runs out mid line, to add more bytes.
                 A buffer still empty afterwards means the end of the source.
 
         Returns:
-            The line bytes (including the terminator if present).
+            The line bytes (including the newline if present).
         """
         if limit is None:
             limit = -1
-        index = self._bytes.find(terminator, self._pos)
-        if index != -1:  # fast path: the line ends in this buffer
-            end = index + len(terminator)
+        end = self._bytes.find(b"\n", self._pos) + 1
+        if end:  # fast path: the line ends in this buffer
             if 0 <= limit < end - self._pos:
                 end = self._pos + limit
             line = bytes(self._bytes[self._pos : end])
             self._pos = end
             return line
         parts: list[bytes] = []
-        tail = b""  # bytes already read that may start a terminator ending in this buffer
         while True:
-            index = (tail + self.peek(len(terminator) - 1)).find(terminator) if tail else -1
-            if index != -1:
-                size = index + len(terminator) - len(tail)
-            else:
-                index = self._bytes.find(terminator, self._pos)
-                size = len(self) if index == -1 else index - self._pos + len(terminator)
+            end = self._bytes.find(b"\n", self._pos) + 1
+            size = end - self._pos if end else len(self)
             if limit >= 0:
                 size = min(size, limit)
                 limit -= size
             parts.append(self.read(size))
-            if index != -1 or limit == 0 or fill is None:
+            if end or limit == 0 or fill is None:
                 break
-            if len(terminator) > 1:
-                tail = (tail + parts[-1][1 - len(terminator) :])[1 - len(terminator) :]
             fill()
             if not len(self):
                 break

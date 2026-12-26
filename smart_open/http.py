@@ -302,7 +302,7 @@ class BufferedInputBase(io.BufferedIOBase):
         if buf is None or response is None:
             self._check_failed()
             return b""
-        line = buf.readline(b"\n", size, self._fill)
+        line = buf.readline(size, self._fill)
         self._current_pos += len(line)
         return line
 

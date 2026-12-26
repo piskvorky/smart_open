@@ -806,8 +806,8 @@ class Reader(io.BufferedIOBase):
         key: str,
         version_id: str | None = None,
         buffer_size: int = DEFAULT_BUFFER_SIZE,
-        line_terminator: bytes = constants.BINARY_NEWLINE,
-        defer_seek: bool = False,  # noqa: FBT001, FBT002  # public API
+        *,
+        defer_seek: bool = False,
         client: S3Client | None = None,
         client_kwargs: dict[str, Any] | None = None,
         range_chunk_size: int | None = None,
@@ -827,7 +827,6 @@ class Reader(io.BufferedIOBase):
         self._current_pos = 0
         self._buffer = smart_open.bytebuffer.ByteBuffer(buffer_size)
         self._eof = False
-        self._line_terminator = line_terminator
         self._seek_initialized = False
 
         if not defer_seek:
@@ -883,9 +882,9 @@ class Reader(io.BufferedIOBase):
         return self.read(size=size)
 
     def readline(self, limit: int | None = -1) -> bytes:
-        """Read up to and including the next line terminator, or up to ``limit`` bytes.  Returns the bytes read."""
+        """Read up to and including the next newline, or up to ``limit`` bytes.  Returns the bytes read."""
         self._checkClosed()
-        line = self._buffer.readline(self._line_terminator, limit, self._fill_buffer)
+        line = self._buffer.readline(limit, self._fill_buffer)
         self._current_pos += len(line)
         return line
 
@@ -986,7 +985,7 @@ class Reader(io.BufferedIOBase):
 
     def __repr__(self) -> str:
         """Return an unambiguous representation of the reader."""
-        return f"smart_open.s3.Reader(bucket={self._bucket!r}, key={self._key!r}, version_id={self._version_id!r}, buffer_size={self._buffer_size!r}, line_terminator={self._line_terminator!r})"
+        return f"smart_open.s3.Reader(bucket={self._bucket!r}, key={self._key!r}, version_id={self._version_id!r}, buffer_size={self._buffer_size!r})"
 
 
 class MultipartWriter(io.BufferedIOBase):
