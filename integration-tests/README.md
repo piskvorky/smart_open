@@ -1,8 +1,8 @@
 This directory contains integration tests for smart_open.
 To run the tests, you need read/write access to an S3 bucket.
-Also, you need to install py.test and its benchmarks addon:
+Also, you need to install the dev dependencies, from the root of the repo:
 
-    pip install -r requirements.txt
+    pip install -e .[dev]
 
 Then, to run the tests, run:
 

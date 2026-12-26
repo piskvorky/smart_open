@@ -1494,13 +1494,13 @@ def iter_bucket(  # noqa: PLR0913  # legacy public API; refactor in a dedicated 
     Example:
         >>> # get all JSON files under "mybucket/foo/"
         >>> for key, content in iter_bucket(
-        ...         bucket_name, prefix='foo/',
-        ...         accept_key=lambda key: key.endswith('.json')):
-        ...     print key, len(content)
+        ...     bucket_name, prefix="foo/", accept_key=lambda key: key.endswith(".json")
+        ... ):
+        ...     print(key, len(content))
 
         >>> # limit to 10k files, using 32 parallel workers (default is 16)
         >>> for key, content in iter_bucket(bucket_name, key_limit=10000, workers=32):
-        ...     print key, len(content)
+        ...     print(key, len(content))
     """
     if accept_key is None:
         accept_key = _accept_all
