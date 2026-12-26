@@ -18,7 +18,7 @@ import io
 import logging
 import posixpath
 import urllib.parse
-from typing import TYPE_CHECKING, Any, TypedDict
+from typing import TYPE_CHECKING, TypedDict
 
 try:
     import requests
@@ -136,14 +136,6 @@ def _convert_to_http_uri(webhdfs_url: str) -> str:
 
     http_uri = urllib.parse.urlunsplit(("http", netloc, "/webhdfs/v1" + split_uri.path, query, ""))
     return http_uri.replace("#", "%23")  # WebHDFS URIs have no fragment
-
-
-#
-# For old unit tests.
-#
-def convert_to_http_uri(parsed_uri: Any) -> str:
-    """Convert a parsed webhdfs URI to its HTTP REST URL (compat wrapper)."""
-    return _convert_to_http_uri(parsed_uri.uri)
 
 
 class BufferedInputBase(io.BufferedIOBase):
