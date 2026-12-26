@@ -202,10 +202,10 @@ class ByteBufferTest(unittest.TestCase):
         buf = smart_open.bytebuffer.ByteBuffer()
         buf.fill(io.BytesIO(b"".join(expected)))
 
-        first_line = buf.readline(b"\n")
+        first_line = buf.readline()
         assert expected[0] == first_line
 
-        second_line = buf.readline(b"\n")
+        second_line = buf.readline()
         assert expected[1] == second_line
 
     def test_readline_middle(self):
@@ -215,30 +215,21 @@ class ByteBufferTest(unittest.TestCase):
         buf.fill(io.BytesIO(b"".join(expected)))
 
         buf.read(5)
-        first_line = buf.readline(b"\n")
+        first_line = buf.readline()
         assert expected[0][5:] == first_line
 
         buf.read(5)
-        second_line = buf.readline(b"\n")
+        second_line = buf.readline()
         assert expected[1][5:] == second_line
 
-    def test_readline_terminator(self):
-        """Does the readline function respect the terminator parameter?"""
-        buf = smart_open.bytebuffer.ByteBuffer()
-        buf.fill(io.BytesIO(b"one!two.three,"))
-        expected = [b"one!", b"two.", b"three,"]
-        actual = [buf.readline(b"!"), buf.readline(b"."), buf.readline(b",")]
-        assert expected == actual
 
-
-@pytest.mark.parametrize("terminator", [b"\r\n", b"aba", b"aaa"])
 @pytest.mark.parametrize("chunk_size", [1, 2, 64])
-def test_readline_multibyte_terminator(terminator, chunk_size):
-    """Does readline find a multibyte terminator, also when a refill splits it?"""
-    lines = [b"first" + terminator, terminator, b"second" + terminator, b"tail", b""]
+def test_readline_across_refills(chunk_size):
+    """Does readline find a newline that comes with a later refill, and the end of the source?"""
+    lines = [b"first\n", b"\n", b"second\n", b"tail", b""]
     source = io.BytesIO(b"".join(lines))
     buf = smart_open.bytebuffer.ByteBuffer(chunk_size)
-    assert [buf.readline(terminator, fill=functools.partial(buf.fill, source)) for _ in lines] == lines
+    assert [buf.readline(fill=functools.partial(buf.fill, source)) for _ in lines] == lines
 
 
 @pytest.mark.parametrize("method", ["read", "peek"])

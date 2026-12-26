@@ -134,7 +134,6 @@ def open(  # noqa: PLR0913  # legacy public API; refactor in a dedicated PR
             blob_id,
             client,
             buffer_size=buffer_size,
-            line_terminator=smart_open.constants.BINARY_NEWLINE,
             max_concurrency=max_concurrency,
         )
     if mode == smart_open.constants.WRITE_BINARY:
@@ -227,7 +226,6 @@ class Reader(io.BufferedIOBase):
         client: The Azure Blob Storage client. May be a BlobServiceClient,
             ContainerClient, or BlobClient.
         buffer_size: The buffer size to use when performing I/O.
-        line_terminator: The line terminator to use when reading lines.
         max_concurrency: The number of parallel connections with which to
             download.
 
@@ -239,13 +237,13 @@ class Reader(io.BufferedIOBase):
     name: str
     _blob: azure.storage.blob.BlobClient | None = None  # so `closed` works if __init__ fails and __del__ runs
 
-    def __init__(  # noqa: PLR0913  # legacy public API; refactor in a dedicated PR
+    def __init__(
         self,
         container: str,
         blob: str,
         client: _AzureClient,
         buffer_size: int = DEFAULT_BUFFER_SIZE,
-        line_terminator: bytes = smart_open.constants.BINARY_NEWLINE,
+        *,
         max_concurrency: int = DEFAULT_MAX_CONCURRENCY,
     ) -> None:
         self._container_name = container
@@ -264,7 +262,6 @@ class Reader(io.BufferedIOBase):
         self._raw_reader: _RawReader | None = _RawReader(self._blob, self._size, max_concurrency)
         self._position = 0
         self._current_part = smart_open.bytebuffer.ByteBuffer(buffer_size)
-        self._line_terminator = line_terminator
 
     #
     # Override some methods from io.IOBase.
@@ -372,9 +369,9 @@ class Reader(io.BufferedIOBase):
         return self.read(size=size)
 
     def readline(self, limit: int | None = -1) -> bytes:
-        """Read up to and including the next line terminator, or up to ``limit`` bytes.  Returns the bytes read."""
+        """Read up to and including the next newline, or up to ``limit`` bytes.  Returns the bytes read."""
         self._checkClosed()
-        line = self._current_part.readline(self._line_terminator, limit, self._fill_buffer)
+        line = self._current_part.readline(limit, self._fill_buffer)
         self._position += len(line)
         return line
 
