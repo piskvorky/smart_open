@@ -34,12 +34,12 @@ def test_failed_ftp_connection_closes_control_socket(monkeypatch, operation):
     connection.close.assert_called_once()
 
 
-def test_invalid_ftp_mode_does_not_connect(monkeypatch):
+def test_unsupported_ftp_mode_does_not_connect(monkeypatch):
     """Validate a requested file mode before opening a connection."""
     connect = Mock()
     monkeypatch.setattr(smart_open.ftp, "_connect", connect)
-    with pytest.raises(ValueError, match="unsupported mode"):
-        smart_open.ftp.open("file", "invalid", host="host", user="user")
+    with pytest.raises(NotImplementedError, match="unsupported mode"):
+        smart_open.ftp.open("file", "rb+", host="host", user="user")
     connect.assert_not_called()
 
 

@@ -158,7 +158,8 @@ def open(  # noqa: PLR0913  # legacy public API; refactor in a dedicated PR
         A file-like object for the remote FTP/FTPS file.
 
     Raises:
-        ValueError: If `host` or `user` is not specified, or if `mode` is unsupported.
+        ValueError: If `host` or `user` is not specified.
+        NotImplementedError: If `mode` is not supported.
     """
     if not host:
         msg = "you must specify the host to connect to"
@@ -177,7 +178,7 @@ def open(  # noqa: PLR0913  # legacy public API; refactor in a dedicated PR
         ftp_mode, file_obj_mode = mode_to_ftp_cmds[mode]
     except KeyError as err:
         msg = f"unsupported mode: {mode!r}"
-        raise ValueError(msg) from err
+        raise NotImplementedError(msg) from err
     conn = _connect(host, user, port, password, secure_connection, transport_params)
     with ExitStack() as cleanup:
         cleanup.callback(conn.close)

@@ -77,9 +77,8 @@ FUNCTIONS
         Raises:
             TypeError: If ``mode`` is not a string or if the URI type is not
                 recognized.
-            ValueError: If ``compression`` is not a supported value.
-            NotImplementedError: If ``mode`` cannot be parsed into a valid binary
-                mode.
+            ValueError: If ``mode`` or ``compression`` is not a valid value.
+            NotImplementedError: If the transport does not support ``mode``.
 
         Note:
             smart_open has several implementations for its transport layer
