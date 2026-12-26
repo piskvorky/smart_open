@@ -154,6 +154,8 @@ class FakeBucketTest(unittest.TestCase):
 class FakeBlob:
     """In-memory fake of Blob."""
 
+    content_encoding = None
+
     def __init__(self, name, bucket, **kwargs):
         self.name = name
         self._bucket = bucket  # type: FakeBucket
@@ -443,8 +445,11 @@ def gzip_encoded_params(monkeypatch):
 
 
 def test_content_encoding_reads_stored_bytes(gzip_encoded_params):
-    """The Content-Encoding of a blob is ignored, only the compression parameter decompresses."""
-    with smart_open.open("gcs://bucket/key", "rb", transport_params=gzip_encoded_params) as fin:
+    """The Content-Encoding of a blob only causes a warning, only the compression parameter decompresses."""
+    with pytest.warns(UserWarning, match="Content-Encoding 'gzip'") as caught:
+        fin = smart_open.open("gcs://bucket/key", "rb", transport_params=gzip_encoded_params)
+    assert [warning.filename for warning in caught] == [__file__]
+    with fin:
         assert fin.read(1500) + fin.read() == GZIPPED_TEXT
         fin.seek(100)
         assert fin.read(1500) == GZIPPED_TEXT[100:1600]
@@ -455,7 +460,9 @@ def test_content_encoding_reads_stored_bytes(gzip_encoded_params):
 def test_content_encoding_decodes_on_request(gzip_encoded_params):
     """The blob_open_kwargs win over the default."""
     gzip_encoded_params["blob_open_kwargs"]["raw_download"] = False
-    with smart_open.open("gcs://bucket/key", "rb", transport_params=gzip_encoded_params) as fin:
+    with warnings.catch_warnings(action="error"):
+        fin = smart_open.open("gcs://bucket/key", "rb", transport_params=gzip_encoded_params)
+    with fin:
         assert fin.read() == TEXT
 
 

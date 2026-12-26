@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import io
 import logging
+import warnings
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any
 
@@ -170,6 +171,14 @@ def compression_wrapper(
     try:
         callback = _COMPRESSOR_REGISTRY[compression]
     except KeyError:
+        # set by the transports that know it and return the stored bytes
+        encoding = getattr(file_obj, "content_encoding", None)
+        if isinstance(encoding, str) and encoding.lower() not in ("", "identity"):
+            msg = (
+                f"{filename or file_obj.name!r} has Content-Encoding {encoding!r}, and smart_open returns the stored bytes: "
+                "pass the compression, e.g. compression='.gz' for gzip, or compression='disable' if you want them as is"
+            )
+            warnings.warn(msg, stacklevel=3)
         return file_obj
 
     return callback(file_obj, mode, **(compression_kwargs or {}))

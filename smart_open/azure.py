@@ -254,10 +254,11 @@ class Reader(io.BufferedIOBase):
         if self._blob is None:
             msg = f"blob {blob} not found in {container}"
             raise azure.core.exceptions.ResourceNotFoundError(msg)
-        try:
-            self._size = self._blob.get_blob_properties()["size"]
-        except KeyError:
-            self._size = 0
+        properties = self._blob.get_blob_properties()
+        self._size = properties.get("size", 0)
+        content_settings = properties.get("content_settings")
+        # for the warning in compression_wrapper
+        self.content_encoding = content_settings and content_settings.content_encoding
 
         self._raw_reader: _RawReader | None = _RawReader(self._blob, self._size, max_concurrency)
         self._position = 0

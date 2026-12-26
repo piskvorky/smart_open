@@ -145,7 +145,12 @@ def Reader(  # noqa: N802  # factory function named after returned class
         msg = f"blob {key} not found in {bucket}"
         raise google.cloud.exceptions.NotFound(msg)
 
-    return blob.open("rb", **{**_DEFAULT_READ_OPEN_KWARGS, **blob_open_kwargs})
+    open_kwargs = {**_DEFAULT_READ_OPEN_KWARGS, **blob_open_kwargs}
+    fobj = blob.open("rb", **open_kwargs)
+    if open_kwargs["raw_download"]:
+        # for the warning in compression_wrapper
+        fobj.content_encoding = blob.content_encoding
+    return fobj
 
 
 def Writer(  # noqa: N802, PLR0913  # factory function named after returned class; legacy public API
