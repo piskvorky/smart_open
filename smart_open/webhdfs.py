@@ -193,10 +193,6 @@ class BufferedInputBase(io.BufferedIOBase):
     #
     # io.BufferedIOBase methods.
     #
-    def detach(self) -> io.RawIOBase:
-        """Unsupported."""
-        raise io.UnsupportedOperation
-
     def read(self, size: int | None = None) -> bytes:
         """Read up to `size` bytes (or all remaining bytes if `size` is None)."""
         return self._open_reader().read(size)
@@ -266,11 +262,6 @@ class BufferedOutputBase(io.BufferedIOBase):
     #
     # io.BufferedIOBase methods.
     #
-    def detach(self) -> io.RawIOBase:
-        """Unsupported."""
-        msg = "detach() not supported"
-        raise io.UnsupportedOperation(msg)
-
     def _upload(self, data: bytes) -> None:
         payload = {"op": "APPEND"}
         init_response = requests.post(self._uri, params=payload, allow_redirects=False, timeout=self.timeout)

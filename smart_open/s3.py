@@ -43,11 +43,10 @@ from smart_open import constants
 if TYPE_CHECKING:
     from types import TracebackType
 
-    from _typeshed import WriteableBuffer
     from botocore.response import StreamingBody
     from mypy_boto3_s3.client import S3Client
     from mypy_boto3_s3.type_defs import CompletedMultipartUploadTypeDef, UploadPartOutputTypeDef
-    from typing_extensions import Buffer, Self
+    from typing_extensions import Buffer
 
     from smart_open._typing import TransportParams
 
@@ -877,22 +876,6 @@ class Reader(io.BufferedIOBase):
         """This is the same as read()."""
         return self.read(size=size)
 
-    def readinto(self, b: WriteableBuffer) -> int:
-        """Read up to len(b) bytes into b, and return the number of bytes read.
-
-        Args:
-            b: The buffer to read into.
-
-        Returns:
-            The number of bytes read.
-        """
-        mv = memoryview(b).cast("B")
-        data = self.read(len(mv))
-        if not data:
-            return 0
-        mv[: len(data)] = data
-        return len(data)
-
     def readline(self, limit: int | None = -1) -> bytes:
         """Read up to and including the next line terminator, or up to ``limit`` bytes.  Returns the bytes read."""
         self._checkClosed()
@@ -948,14 +931,6 @@ class Reader(io.BufferedIOBase):
         """Return the current position within the file."""
         self._checkClosed()
         return self._current_pos
-
-    def truncate(self, size: int | None = None) -> int:
-        """Unsupported."""
-        raise io.UnsupportedOperation
-
-    def detach(self) -> io.RawIOBase:
-        """Unsupported."""
-        raise io.UnsupportedOperation
 
     def terminate(self) -> None:
         """Do nothing."""
@@ -1121,14 +1096,6 @@ class MultipartWriter(io.BufferedIOBase):
         """Return True; we support `tell` but not `seek` or `truncate`."""
         return True
 
-    def seek(self, offset: int, whence: int = constants.WHENCE_START) -> int:
-        """Unsupported."""
-        raise io.UnsupportedOperation
-
-    def truncate(self, size: int | None = None) -> int:
-        """Unsupported."""
-        raise io.UnsupportedOperation
-
     def tell(self) -> int:
         """Return the current stream position."""
         self._checkClosed()
@@ -1137,11 +1104,6 @@ class MultipartWriter(io.BufferedIOBase):
     #
     # io.BufferedIOBase methods.
     #
-    def detach(self) -> io.RawIOBase:
-        """Unsupported."""
-        msg = "detach() not supported"
-        raise io.UnsupportedOperation(msg)
-
     def write(self, b: Buffer) -> int:
         """Write the given buffer to the S3 file.
 
@@ -1259,10 +1221,6 @@ class MultipartWriter(io.BufferedIOBase):
             PartNumber=part_num,
             Body=self._buf,
         )
-
-    def __enter__(self) -> Self:
-        """Enter the multipart writer context manager."""
-        return self
 
     def __exit__(
         self,
@@ -1416,10 +1374,6 @@ class SinglepartWriter(io.BufferedIOBase):
     #
     # Internal methods.
     #
-    def __enter__(self) -> Self:
-        """Enter the singlepart writer context manager."""
-        return self
-
     def __exit__(
         self,
         exc_type: type[BaseException] | None,
