@@ -1,22 +1,153 @@
 # v11.0.0
 
-Version 11.0.0 reads the stored bytes of Azure blobs that have a `Content-Encoding`.
+Version 11.0.0 requires Python 3.11, reads the stored bytes of Azure and GCS blobs, raises the exceptions that you would expect from the built-in `open`, and removes a few old APIs.
+Tracked under [#1061](https://github.com/piskvorky/smart_open/issues/1061).
+If you only call `smart_open.open()`, the last three sections do not affect you.
 
-## Azure ignores the Content-Encoding of a blob
+## Python 3.11 and boto3 1.24.84 required
 
-Tracked in [#1054](https://github.com/piskvorky/smart_open/pull/1054).
+Tracked in [#1067](https://github.com/piskvorky/smart_open/pull/1067).
+Python 3.10 is end of life and gets no more security updates.
+pip keeps installing smart_open 10 there.
+
+The `s3` extra now requires `boto3>=1.24.84`, from September 2022.
+With older versions, every `s3://` URI raised `TypeError: Got unexpected keyword argument 'tcp_keepalive'`, unless you passed your own `client`.
+If you use aiobotocore or s3fs in the same environment, you need `aiobotocore>=2.5.0`.
+
+The `azure` extra now requires `azure-storage-blob>=12.23.0`, and no longer installs `azure-common`, which smart_open does not use.
+If your own code imports `azure.common`, install it yourself:
+
+```diff
+- pip install 'smart_open[azure]'
++ pip install 'smart_open[azure]' azure-common
+```
+
+## Azure and GCS ignore the Content-Encoding of a blob
+
+Tracked in [#1054](https://github.com/piskvorky/smart_open/pull/1054) and [#1057](https://github.com/piskvorky/smart_open/pull/1057).
 Blobs without a `Content-Encoding` need no change.
-smart_open used to let the Azure SDK decode blobs with a `Content-Encoding` such as `gzip`.
-That worked for a single `read()` and for blobs that fit in `buffer_size`, but streaming a larger blob lost data without an error, `seek()` failed, and a `.gz` blob raised `BadGzipFile`.
-Now smart_open returns the stored bytes, like the S3 and HTTP transports, and the `compression` parameter decides about decompression.
+smart_open used to let the Azure and GCS libraries decode blobs with a `Content-Encoding` such as `gzip`.
+That worked for a single `read()` and for small blobs, but streaming a larger blob lost data without an error, `seek()` failed, and a `.gz` blob raised `BadGzipFile`.
+Now smart_open returns the stored bytes, like the other transports, and the `compression` parameter decides about decompression.
 If such a blob has no matching extension, pass the compression yourself:
 
 ```diff
-- fin = smart_open.open('azure://container/data.csv', transport_params={'client': client})
-+ fin = smart_open.open('azure://container/data.csv', transport_params={'client': client}, compression='.gz')
+- fin = smart_open.open('gcs://bucket/data.csv')
++ fin = smart_open.open('gcs://bucket/data.csv', compression='.gz')
 ```
 
-The `azure` extra now requires `azure-storage-blob>=12.23.0`, the first version that can return the stored bytes.
+To let the GCS library decode as before, pass `transport_params={'blob_open_kwargs': {'raw_download': False}}`.
+That is only safe for blobs that fit in `chunk_size` (40 MiB by default).
+
+## HDFS URIs need an absolute path
+
+Tracked in [#1039](https://github.com/piskvorky/smart_open/pull/1039).
+`hdfs:///path/file` and `hdfs://host/path/file` need no change.
+`hdfs:` and `viewfs:` URIs without a host now raise `RuntimeError: invalid HDFS URI` when their path does not start with `/`.
+smart_open used to pass such a path to the `hdfs` command as is, so `hdfs:file:///etc/passwd` read a local file.
+If you relied on a path relative to your HDFS home directory, write it out:
+
+```diff
+- fin = smart_open.open('hdfs:data/file.csv')
++ fin = smart_open.open('hdfs:///user/alice/data/file.csv')
+```
+
+## WebHDFS does not upload the rest of a failed `with` block
+
+Tracked in [#1060](https://github.com/piskvorky/smart_open/pull/1060).
+Blocks that end without an exception need no change.
+When a `with` block raised, also through `sys.exit()` or Ctrl+C, smart_open used to upload the buffered bytes anyway, which stored a truncated file or the same part twice.
+Now it drops them, like the S3, GCS, Azure and HDFS transports.
+Parts of `min_part_size` bytes (50 MB by default) that were already uploaded stay, so a smaller file is left empty.
+To keep what was written before an error, close the file yourself:
+
+```diff
+- with smart_open.open('webhdfs://host:port/path/file.txt', 'wb') as fout:
+-     write_rows(fout)
++ fout = smart_open.open('webhdfs://host:port/path/file.txt', 'wb')
++ try:
++     write_rows(fout)
++ finally:
++     fout.close()
+```
+
+## Failed S3 writes raise `OSError`
+
+Tracked in [#1071](https://github.com/piskvorky/smart_open/pull/1071).
+A failed S3 write used to raise `ValueError` or botocore's `ClientError`, depending on the request that failed.
+Now it raises the same exceptions as reads: `FileNotFoundError` for a missing bucket, `PermissionError` for denied access, and `OSError` for every other S3 error.
+The first two are subclasses of `OSError`:
+
+```diff
+  try:
+      with smart_open.open('s3://bucket/key', 'wb') as fout:
+          fout.write(data)
+- except (ValueError, botocore.exceptions.ClientError):
++ except OSError:
+      ...
+```
+
+For the S3 error code, for example `PreconditionFailed`, read `error.backend_error.response['Error']['Code']`.
+Connection errors and timeouts still raise the exceptions of botocore.
+
+## An invalid mode raises `ValueError`
+
+Tracked in [#1072](https://github.com/piskvorky/smart_open/pull/1072).
+`smart_open.open(uri, 'z')` now raises `ValueError` for every URI, like the built-in `open`.
+It used to raise `NotImplementedError`, except for uncompressed local files.
+A valid mode that a transport does not support still raises `NotImplementedError`, for example `'ab'` on S3, and now also `'rb+'` on FTP, which used to raise `ValueError`.
+
+## S3 `to_boto3()` removed
+
+Tracked in [#1069](https://github.com/piskvorky/smart_open/pull/1069).
+The file objects for S3 no longer have a `to_boto3()` method, which was deprecated in v10.1.0.
+Create the boto3 object yourself:
+
+```diff
+  resource = boto3.resource('s3')
+- with smart_open.open('s3://bucket/key') as fin:
+-     obj = fin.to_boto3(resource)
++ obj = resource.Object('bucket', 'key')
+```
+
+For a specific version, use `resource.ObjectVersion('bucket', 'key', version_id)`.
+
+`smart_open.s3.Reader` also loses its `terminate()` method, which did nothing.
+If you called it, delete the call.
+
+## S3 and Azure readers no longer accept `line_terminator`
+
+Tracked in [#1070](https://github.com/piskvorky/smart_open/pull/1070).
+`smart_open.s3.Reader` and `smart_open.azure.Reader` now always split lines at `\n`, like every binary stream, and take the parameters after `buffer_size` as keywords only.
+For `\r\n` or `\r`, read text instead:
+
+```diff
+- fin = smart_open.s3.Reader('bucket', 'key', line_terminator=b'\r\n')
++ fin = smart_open.open('s3://bucket/key', newline='\r\n')
+```
+
+For any other separator, split the bytes yourself, for example `fin.read().split(b'\0')`.
+
+## `smart_open.ftp.open` takes its options as keyword arguments
+
+Tracked in [#1068](https://github.com/piskvorky/smart_open/pull/1068).
+`smart_open.open('ftp://...', transport_params=...)` needs no change.
+If you call `smart_open.ftp.open` directly, pass `timeout`, `source_address` and `encoding` as keyword arguments, like for every other transport:
+
+```diff
+- fin = smart_open.ftp.open('/path/file', 'rb', host='host', user='user', transport_params={'timeout': 10})
++ fin = smart_open.ftp.open('/path/file', 'rb', host='host', user='user', timeout=10)
+```
+
+## Aliases for old unit tests removed
+
+Tracked in [#1066](https://github.com/piskvorky/smart_open/pull/1066).
+`smart_open.webhdfs.convert_to_http_uri` is gone without a replacement, and `smart_open.smart_open_lib._parse_uri` was another name for `smart_open.parse_uri`:
+
+```diff
+- from smart_open.smart_open_lib import _parse_uri
++ from smart_open import parse_uri
+```
 
 # v10.0.0
 
