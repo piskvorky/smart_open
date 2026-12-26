@@ -17,7 +17,6 @@ from contextlib import ExitStack
 from ftplib import FTP, FTP_TLS, error_reply
 from typing import IO, TYPE_CHECKING, Any, TypedDict, cast
 
-import smart_open.utils
 from smart_open.utils import safe_urlsplit
 
 if TYPE_CHECKING:
@@ -70,7 +69,6 @@ def parse_uri(uri_as_string: str) -> _FTPUri:
 
 def open_uri(uri: str, mode: str, transport_params: TransportParams) -> IO[Any]:
     """Open an FTP/FTPS URI using the given mode and transport params."""
-    smart_open.utils.check_kwargs(open, transport_params)
     parsed_uri: dict[str, Any] = dict(parse_uri(uri))
     uri_path = parsed_uri.pop("uri_path")
     scheme = parsed_uri.pop("scheme")

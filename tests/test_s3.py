@@ -209,6 +209,22 @@ class IncrementalBackoffTest(unittest.TestCase):
             #
             mock_sleep.assert_has_calls([mock.call(s) for s in (1, 2, 4, 8, 16)])
 
+    def test_every_body_is_empty(self):
+        """An empty body before the end of the object is retried with backoff, not requested forever."""
+        client = mock.Mock()
+        client.get_object.side_effect = [  # the first body, then one per retry
+            {
+                "Body": io.BytesIO(),
+                "ContentRange": "bytes 0-9/10",
+                "ResponseMetadata": {"RetryAttempts": 0, "HTTPStatusCode": 206},
+            }
+            for _ in range(6)
+        ]
+        reader = smart_open.s3._SeekableRawReader(client, "bucket", "key")  # test reaches into private state
+        with mock.patch("time.sleep") as mock_sleep, pytest.raises(OSError, match="failed to read"):
+            reader.read()
+        assert mock_sleep.call_args_list == [mock.call(s) for s in (1, 2, 4, 8, 16)]
+
     def test_every_second_read_fails(self):
         """Can we read from a stream that raises exceptions from time to time?"""
         reader = smart_open.s3._SeekableRawReader(
@@ -685,6 +701,39 @@ class MultipartWriterTest(unittest.TestCase):
 
         assert output == []
 
+    def test_write_no_data_keeps_upload_options(self):
+        """Does an empty file get the options passed for the multipart upload?"""
+        options = {"ContentType": "text/csv", "Metadata": {"owner": "me"}, "ServerSideEncryption": "aws:kms"}
+        client_kwargs = {
+            # put_object does not accept ChecksumType
+            "S3.Client.create_multipart_upload": {
+                **options,
+                "ContentType": "a/b",
+                "ChecksumType": "FULL_OBJECT",
+            },
+            "S3.Client.put_object": {"ContentType": "text/csv"},
+        }
+        with smart_open.s3.open(BUCKET_NAME, WRITE_KEY_NAME, "wb", client_kwargs=client_kwargs):
+            pass
+
+        head = _resource("s3").meta.client.head_object(Bucket=BUCKET_NAME, Key=WRITE_KEY_NAME)
+        assert head["ContentLength"] == 0
+        assert {name: head.get(name) for name in options} == options
+
+    def test_write_no_data_does_not_replace_existing_file(self):
+        """Does an empty file respect a request not to overwrite?"""
+        with smart_open.s3.open(BUCKET_NAME, WRITE_KEY_NAME, "wb") as fout:
+            fout.write(b"first")
+
+        client_kwargs = {"S3.Client.complete_multipart_upload": {"IfNoneMatch": "*"}}
+        fout = smart_open.s3.open(BUCKET_NAME, WRITE_KEY_NAME, "wb", client_kwargs=client_kwargs)
+        with pytest.raises(botocore.exceptions.ClientError, match="PreconditionFailed"):
+            fout.close()
+        assert fout.closed
+
+        with smart_open.s3.open(BUCKET_NAME, WRITE_KEY_NAME, "rb") as fin:
+            assert fin.read() == b"first"
+
     def test_gzip(self):
         """Gzip."""
         expected = "а не спеть ли мне песню... о любви".encode()  # noqa: RUF001  # fixture deliberately uses Cyrillic characters
@@ -943,6 +992,31 @@ def test_multipart_writer_failed_terminate_never_completes():
     fout.close()  # what io.IOBase.__del__ does when the writer is garbage collected
     with pytest.raises(OSError, match="The specified key does not exist"):
         smart_open.s3.open(BUCKET_NAME, WRITE_KEY_NAME, "rb")
+
+
+@mock_s3
+def test_multipart_writer_retry_sends_whole_part():
+    """Send the part from its start again when the first attempt already read the buffer."""
+    _resource("s3").create_bucket(Bucket=BUCKET_NAME).wait_until_exists()
+    fout = smart_open.s3.MultipartWriter(BUCKET_NAME, WRITE_KEY_NAME)
+    upload_part = fout._client.upload_part  # test reaches into private state
+
+    def fail_after_sending_once(**kwargs):
+        if upload.call_count == 1:
+            kwargs["Body"].read()  # the request body was sent before S3 answered with the error
+            raise botocore.exceptions.ClientError({"Error": {"Code": "NoSuchUpload"}}, "UploadPart")
+        return upload_part(**kwargs)
+
+    with (
+        mock.patch.object(smart_open.s3.RETRY, "sleep_seconds", 0),
+        mock.patch.object(fout._client, "upload_part", side_effect=fail_after_sending_once) as upload,
+    ):
+        fout.write(b"hello")
+        fout.close()
+
+    assert upload.call_count == 2  # test uses inline magic value
+    with smart_open.s3.open(BUCKET_NAME, WRITE_KEY_NAME, "rb") as fin:
+        assert fin.read() == b"hello"
 
 
 @mock_s3
