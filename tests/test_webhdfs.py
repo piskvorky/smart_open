@@ -78,6 +78,22 @@ def test_allows_paths_and_parameters_that_stay_put(uri, url):
         assert fin.read() == b"hello"
 
 
+@pytest.mark.parametrize(
+    ("webhdfs_uri", "http_uri"),
+    [
+        ("webhdfs://host:14000/path/file", "http://host:14000/webhdfs/v1/path/file"),
+        ("webhdfs://host:14000/path/file?a=1", "http://host:14000/webhdfs/v1/path/file?a=1"),
+        ("webhdfs://user@host:14000/path", "http://host:14000/webhdfs/v1/path?user.name=user"),
+        ("webhdfs://user@host:14000/path?a=1", "http://host:14000/webhdfs/v1/path?a=1&user.name=user"),
+        ("webhdfs://[::1]:14000/path", "http://[::1]:14000/webhdfs/v1/path"),
+        ("webhdfs://a%40b@host:14000/path", "http://host:14000/webhdfs/v1/path?user.name=a%40b"),
+    ],
+)
+def test_convert_to_http_uri(webhdfs_uri, http_uri):
+    """Move the username to the query, and keep the host, path and query."""
+    assert smart_open.webhdfs._convert_to_http_uri(webhdfs_uri) == http_uri
+
+
 @responses.activate
 def test_failed_last_part_is_uploaded_once():
     """Mark the writer closed when close() raises, because closing it again would append the last part again."""
