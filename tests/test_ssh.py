@@ -1,3 +1,4 @@
+import io
 import logging
 import os
 import socket
@@ -25,6 +26,35 @@ def mock_ssh(func):
         return func(*args, **kwargs)
 
     return mock.patch("paramiko.SSHClient.get_transport")(mock.patch("paramiko.SSHClient.connect")(wrapper))
+
+
+class _HelloSFTP(paramiko.SFTPServerInterface):
+    """Serves /hello.txt and nothing else."""
+
+    def open(self, path, flags, attr):
+        """Open."""
+        if path != "/hello.txt":
+            return paramiko.SFTP_NO_SUCH_FILE
+        handle = paramiko.SFTPHandle(flags)
+        handle.readfile = io.BytesIO(b"hello")
+        return handle
+
+
+class _OneSessionServer(paramiko.ServerInterface):
+    """Accepts any password and one open channel at a time, like OpenSSH with MaxSessions 1."""
+
+    def __init__(self, transport):
+        self.transport = transport
+
+    def check_auth_password(self, username, password):
+        """Accept any login."""
+        return paramiko.AUTH_SUCCESSFUL
+
+    def check_channel_request(self, kind, chanid):
+        """Refuse a second open channel."""
+        if len(self.transport._channels):  # test reaches into private state
+            return paramiko.OPEN_FAILED_RESOURCE_SHORTAGE
+        return paramiko.OPEN_SUCCEEDED
 
 
 class SSHOpen(unittest.TestCase):
@@ -244,14 +274,16 @@ class SSHOpen(unittest.TestCase):
             (client,) = smart_open.ssh._SSH.values()
             assert client._system_host_keys.check("some-host", key)
 
-    def serve_ssh(self, host_key):
-        """Return a socket to an in-process SSH server that presents host_key and rejects every login."""
+    def serve_ssh(self, host_key, *, accept_logins=False):
+        """Return a socket to an in-process SSH server that presents host_key."""
         client_sock, server_sock = socket.socketpair()
         self.addCleanup(client_sock.close)
         server = paramiko.Transport(server_sock)
         self.addCleanup(server.close)
         server.add_server_key(host_key)
-        server.start_server(event=threading.Event(), server=paramiko.ServerInterface())
+        server.set_subsystem_handler("sftp", paramiko.SFTPServer, _HelloSFTP)
+        interface = _OneSessionServer(server) if accept_logins else paramiko.ServerInterface()
+        server.start_server(event=threading.Event(), server=interface)
         return client_sock
 
     def test_accepted_host_key_is_pinned_for_the_process(self):
@@ -289,6 +321,48 @@ class SSHOpen(unittest.TestCase):
                 "ssh://user:pass@unknown-host/path", transport_params={"connect_kwargs": connect_kwargs}
             )
         assert sock.fileno() == -1
+
+    def open_hello(self, sock, name="hello.txt", mode="rb"):
+        """Open a file on the server behind sock."""
+        connect_kwargs = {"sock": sock, "look_for_keys": False, "allow_agent": False}
+        with mock.patch("paramiko.RejectPolicy", paramiko.AutoAddPolicy):
+            return smart_open.open(
+                f"ssh://user:pass@hello-host/{name}",
+                mode,
+                transport_params={"connect_kwargs": connect_kwargs},
+            )
+
+    def test_closed_stream_frees_its_channel(self):
+        """A closed stream or a failed open holds no channel, even while something still references it."""
+        smart_open.ssh._SSH.clear()  # test reaches into private state
+        sock = self.serve_ssh(paramiko.ECDSAKey.generate(), accept_logins=True)
+
+        with self.open_hello(sock) as binary:
+            assert binary.read() == b"hello"
+        with self.open_hello(sock, mode="r") as text:
+            assert text.read() == "hello"
+        with pytest.raises(FileNotFoundError) as missing:  # noqa: F841  # keeps the traceback and its frames alive
+            self.open_hello(sock, "missing.txt")
+        explicit = self.open_hello(sock)
+        explicit.close()
+        with self.open_hello(sock) as last:
+            assert last.read() == b"hello"
+
+    def test_reconnect_after_failed_reconnect(self):
+        """A reconnect that fails, like during a server restart, does not break later opens."""
+        smart_open.ssh._SSH.clear()  # test reaches into private state
+        host_key = paramiko.ECDSAKey.generate()
+        self.open_hello(self.serve_ssh(host_key, accept_logins=True)).close()
+        (client,) = smart_open.ssh._SSH.values()  # test reaches into private state
+        client.get_transport().close()
+
+        server_down, _ = socket.socketpair()
+        server_down.close()
+        with pytest.raises(OSError):  # noqa: PT011  # the message depends on the platform
+            self.open_hello(server_down)
+
+        with self.open_hello(self.serve_ssh(host_key, accept_logins=True)) as fin:
+            assert fin.read() == b"hello"
 
     @mock_ssh
     def test_password_skips_config_identityfile(self, mock_connect, get_transp_mock):
