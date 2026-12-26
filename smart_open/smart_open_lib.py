@@ -13,10 +13,9 @@ import collections
 import contextlib
 import locale
 import logging
-import os
-import os.path
 import pathlib
 import urllib.parse
+import warnings
 from typing import IO, TYPE_CHECKING, Any, BinaryIO, Literal, TextIO, cast, overload
 
 import smart_open.compression as so_compression
@@ -43,14 +42,15 @@ DEFAULT_ENCODING = locale.getpreferredencoding(do_setlocale=False)
 
 def _sniff_scheme(uri_as_string: str) -> str:
     """Returns the scheme of the URL only, as a string."""
+    # leave out the host: urlsplit rejects file names such as "file://a[1].txt"
+    scheme = urllib.parse.urlsplit(uri_as_string.partition("//")[0]).scheme
     #
-    # urlsplit doesn't work on Windows -- it parses the drive as the scheme...
-    # no protocol given => assume a local file
+    # A colon is legal in a local file name and follows a Windows drive letter,
+    # so without "://" only a known scheme counts, e.g. hdfs:/path
     #
-    if os.name == "nt" and "://" not in uri_as_string:
-        uri_as_string = "file://" + uri_as_string
-
-    return urllib.parse.urlsplit(uri_as_string).scheme
+    if "://" in uri_as_string or scheme in transport._REGISTRY or scheme in transport._ERRORS:  # noqa: SLF001  # intra-package coupling
+        return scheme
+    return transport.NO_SCHEME
 
 
 def parse_uri(uri_as_string: str) -> tuple[Any, ...]:
@@ -133,7 +133,7 @@ def open(
 ) -> IO[Any]: ...
 
 
-def open(  # noqa: C901, PLR0913  # legacy public API; refactor in a dedicated PR
+def open(  # noqa: C901, PLR0912, PLR0913  # legacy public API; refactor in a dedicated PR
     uri: Uri,
     mode: str = "r",
     buffering: int = -1,
@@ -218,6 +218,14 @@ def open(  # noqa: C901, PLR0913  # legacy public API; refactor in a dedicated P
 
     if isinstance(uri, pathlib.Path):
         uri = str(uri)
+
+    # In v12, raise ValueError here, and drop the fallbacks from binary to text mode below
+    if "b" in mode and any(arg is not None for arg in (encoding, errors, newline)):
+        msg = (
+            f"mode {mode!r} with an encoding, errors or newline argument will raise ValueError in smart_open 12, "
+            "like the built-in open: drop the 'b' to open as text, or drop the argument to open as bytes"
+        )
+        warnings.warn(msg, DeprecationWarning, stacklevel=2)
 
     fobj = _shortcut_open(
         uri,

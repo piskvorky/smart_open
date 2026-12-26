@@ -3,7 +3,7 @@
 Clone the repo and use a python installation to create a venv:
 
 ```sh
-git clone git@github.com:RaRe-Technologies/smart_open.git
+git clone git@github.com:piskvorky/smart_open.git
 cd smart_open
 python -m venv .venv
 ```

@@ -22,5 +22,5 @@ class TransportTest(unittest.TestCase):
     def test_registry_errors_get_transport_for_module_with_missing_deps(self):
         """Registry errors get transport for module with missing deps."""
         register_transport("tests.fixtures.missing_deps_transport")
-        with pytest.raises(ImportError):
+        with pytest.raises(ImportError, match=r"pip install smart_open\[missing_deps_transport\]"):
             get_transport("missing")

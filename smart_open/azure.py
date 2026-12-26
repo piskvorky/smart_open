@@ -28,8 +28,7 @@ if TYPE_CHECKING:
     from types import TracebackType
     from typing import IO
 
-    from _typeshed import ReadableBuffer, WriteableBuffer
-    from typing_extensions import Self
+    from _typeshed import ReadableBuffer
 
     from smart_open._typing import TransportParams
 
@@ -293,10 +292,6 @@ class Reader(io.BufferedIOBase):
     #
     # io.BufferedIOBase methods.
     #
-    def detach(self) -> io.RawIOBase:
-        """Unsupported."""
-        raise io.UnsupportedOperation
-
     def seek(self, offset: int, whence: int = smart_open.constants.WHENCE_START) -> int:
         """Seek to the specified position.
 
@@ -346,10 +341,6 @@ class Reader(io.BufferedIOBase):
         self._checkClosed()
         return self._position
 
-    def truncate(self, size: int | None = None) -> int:
-        """Unsupported."""
-        raise io.UnsupportedOperation
-
     def read(self, size: int | None = -1) -> bytes:
         """Read up to size bytes from the object and return them."""
         self._checkClosed()
@@ -380,15 +371,6 @@ class Reader(io.BufferedIOBase):
         """This is the same as read()."""
         return self.read(size=size)
 
-    def readinto(self, b: WriteableBuffer) -> int:
-        """Read up to len(b) bytes into b, and return the number of bytes read."""
-        mv = memoryview(b).cast("B")
-        data = self.read(len(mv))
-        if not data:
-            return 0
-        mv[: len(data)] = data
-        return len(data)
-
     def readline(self, limit: int | None = -1) -> bytes:
         """Read up to and including the next line terminator, or up to ``limit`` bytes.  Returns the bytes read."""
         self._checkClosed()
@@ -417,19 +399,6 @@ class Reader(io.BufferedIOBase):
                 logger.debug("reached EOF while filling buffer")
                 return True
         return None
-
-    def __enter__(self) -> Self:
-        """Enter the reader context manager."""
-        return self
-
-    def __exit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc_val: BaseException | None,
-        exc_tb: TracebackType | None,
-    ) -> None:
-        """Close the reader on context exit."""
-        self.close()
 
     def __str__(self) -> str:
         """Return a short human-readable description of the reader."""
@@ -518,14 +487,6 @@ class Writer(io.BufferedIOBase):
         """Return True; we support `tell` but not `seek` or `truncate`."""
         return True
 
-    def seek(self, offset: int, whence: int = smart_open.constants.WHENCE_START) -> int:
-        """Unsupported."""
-        raise io.UnsupportedOperation
-
-    def truncate(self, size: int | None = None) -> int:
-        """Unsupported."""
-        raise io.UnsupportedOperation
-
     def tell(self) -> int:
         """Return the current stream position."""
         self._checkClosed()
@@ -534,11 +495,6 @@ class Writer(io.BufferedIOBase):
     #
     # io.BufferedIOBase methods.
     #
-    def detach(self) -> io.RawIOBase:
-        """Unsupported."""
-        msg = "detach() not supported"
-        raise io.UnsupportedOperation(msg)
-
     def write(self, b: ReadableBuffer) -> int:
         """Write the given bytes (binary string) to the Azure Blob Storage file.
 
@@ -588,10 +544,6 @@ class Writer(io.BufferedIOBase):
         self._bytes_uploaded += content_length
         self._current_part = io.BytesIO(self._current_part.read())
         self._current_part.seek(0, io.SEEK_END)
-
-    def __enter__(self) -> Self:
-        """Enter the writer context manager."""
-        return self
 
     def __exit__(
         self,
@@ -672,23 +624,10 @@ class AppendWriter(io.BufferedIOBase):
         """Return True; we support `tell` but not `seek` or `truncate`."""
         return True
 
-    def seek(self, offset: int, whence: int = smart_open.constants.WHENCE_START) -> int:
-        """Unsupported."""
-        raise io.UnsupportedOperation
-
-    def truncate(self, size: int | None = None) -> int:
-        """Unsupported."""
-        raise io.UnsupportedOperation
-
     def tell(self) -> int:
         """Return the current stream position."""
         self._checkClosed()
         return self._total_size
-
-    def detach(self) -> io.RawIOBase:
-        """Unsupported."""
-        msg = "detach() not supported"
-        raise io.UnsupportedOperation(msg)
 
     def write(self, b: ReadableBuffer) -> int:
         """Append `b` to the AppendBlob, buffering until ``min_part_size``."""
@@ -713,10 +652,6 @@ class AppendWriter(io.BufferedIOBase):
             **self._blob_kwargs,
         )
         self._current_part = io.BytesIO()
-
-    def __enter__(self) -> Self:
-        """Enter the append writer context manager."""
-        return self
 
     def __exit__(
         self,

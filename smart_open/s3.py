@@ -16,6 +16,7 @@ import itertools
 import logging
 import re
 import time
+import warnings
 from collections.abc import Callable, Iterator
 from math import inf
 from typing import (
@@ -43,11 +44,10 @@ from smart_open import constants
 if TYPE_CHECKING:
     from types import TracebackType
 
-    from _typeshed import WriteableBuffer
     from botocore.response import StreamingBody
     from mypy_boto3_s3.client import S3Client
-    from mypy_boto3_s3.type_defs import CompletedMultipartUploadTypeDef
-    from typing_extensions import Buffer, Self
+    from mypy_boto3_s3.type_defs import CompletedMultipartUploadTypeDef, UploadPartOutputTypeDef
+    from typing_extensions import Buffer
 
     from smart_open._typing import TransportParams
 
@@ -98,6 +98,11 @@ _ERROR_CLASSES = {
 # The leading group preserves whether it was the first (``?``) or a later (``&``)
 # query parameter so that we can rebuild the remaining query correctly.
 _VERSION_ID_RE = re.compile(r"(?P<sep>[?&])versionId=(?P<value>[^&]*)")
+
+_TO_BOTO3_DEPRECATED = (
+    "to_boto3() will be removed in smart_open 11: use resource.Object(bucket, key), "
+    "or resource.ObjectVersion(bucket, key, version_id) for a specific version"
+)
 
 
 class _S3Uri(TypedDict):
@@ -700,14 +705,19 @@ class _SeekableRawReader:
         #
         def retry_read(attempts: tuple[int, ...] = (1, 2, 4, 8, 16)) -> bytes:
             for seconds in attempts:
-                if self.closed:
+                reopened = self.closed
+                if reopened:
                     self._open_body()
                 body = self._body
                 assert body is not None  # noqa: S101  # _open_body (re)opens the body when closed
+                assert self._content_length is not None  # noqa: S101  # _open_body populates _content_length
                 try:
-                    if size_limit == inf:
-                        return body.read()
-                    return body.read(size - binary_collected.tell())
+                    binary = body.read() if size_limit == inf else body.read(size - binary_collected.tell())
+                    remaining = self._content_length - self._position
+                    if binary or not reopened or remaining <= 0:
+                        return binary
+                    # a new body is empty before the end of the object, which botocore misses without a Content-Length
+                    raise botocore.exceptions.IncompleteReadError(actual_bytes=0, expected_bytes=remaining)
                 except (
                     ConnectionResetError,
                     botocore.exceptions.BotoCoreError,
@@ -872,22 +882,6 @@ class Reader(io.BufferedIOBase):
         """This is the same as read()."""
         return self.read(size=size)
 
-    def readinto(self, b: WriteableBuffer) -> int:
-        """Read up to len(b) bytes into b, and return the number of bytes read.
-
-        Args:
-            b: The buffer to read into.
-
-        Returns:
-            The number of bytes read.
-        """
-        mv = memoryview(b).cast("B")
-        data = self.read(len(mv))
-        if not data:
-            return 0
-        mv[: len(data)] = data
-        return len(data)
-
     def readline(self, limit: int | None = -1) -> bytes:
         """Read up to and including the next line terminator, or up to ``limit`` bytes.  Returns the bytes read."""
         self._checkClosed()
@@ -944,14 +938,6 @@ class Reader(io.BufferedIOBase):
         self._checkClosed()
         return self._current_pos
 
-    def truncate(self, size: int | None = None) -> int:
-        """Unsupported."""
-        raise io.UnsupportedOperation
-
-    def detach(self) -> io.RawIOBase:
-        """Unsupported."""
-        raise io.UnsupportedOperation
-
     def terminate(self) -> None:
         """Do nothing."""
 
@@ -960,6 +946,7 @@ class Reader(io.BufferedIOBase):
 
         The returned object points to the same S3 object as this instance.
         Changes to the returned object will not affect the current instance.
+        Deprecated: call ``resource.Object(bucket, key)`` yourself.
 
         Args:
             resource: A ``boto3.resource`` instance.
@@ -967,6 +954,7 @@ class Reader(io.BufferedIOBase):
         Returns:
             A ``boto3.s3.Object`` (or ``ObjectVersion`` when ``version_id`` is set).
         """
+        warnings.warn(_TO_BOTO3_DEPRECATED, DeprecationWarning, stacklevel=2)
         assert resource, "resource must be a boto3.resource instance"  # noqa: S101  # internal precondition; misuse should crash loudly
         obj = resource.Object(self._bucket, self._key)
         if self._version_id is not None:
@@ -1075,7 +1063,7 @@ class MultipartWriter(io.BufferedIOBase):
                 UploadId=self._upload_id,
                 MultipartUpload=cast("CompletedMultipartUploadTypeDef", {"Parts": self._parts}),
             )
-            RETRY._do(partial)  # noqa: SLF001  # intra-package coupling
+            self._do_or_terminate(partial)
             logger.debug("%s: completed multipart upload", self)
         elif self._upload_id:
             #
@@ -1083,14 +1071,19 @@ class MultipartWriter(io.BufferedIOBase):
             # did not validate against our published schema" when the input is
             # completely empty => abort the upload, no file created.
             #
-            # We work around this by creating an empty file explicitly.
+            # We work around this by creating an empty file explicitly, with
+            # the options of the multipart upload. An empty part is no
+            # alternative: some S3 compatible servers, e.g. Garage, reject it.
             #
-            self._client.abort_multipart_upload(
-                Bucket=self._bucket,
-                Key=self._key,
-                UploadId=self._upload_id,
-            )
-            self._client.put_object(
+            client_kwargs = cast("_ClientWrapper", self._client).kwargs
+            options = {
+                name: value
+                for method in ("create_multipart_upload", "complete_multipart_upload", "put_object")
+                for name, value in client_kwargs.get(f"S3.Client.{method}", {}).items()
+                if name not in ("ChecksumType", "MpuObjectSize")  # not accepted by put_object
+            }
+            self.terminate()
+            functools.partial(self._client.put_object, **options)(
                 Bucket=self._bucket,
                 Key=self._key,
                 Body=b"",
@@ -1111,14 +1104,6 @@ class MultipartWriter(io.BufferedIOBase):
         """Return True; we support `tell` but not `seek` or `truncate`."""
         return True
 
-    def seek(self, offset: int, whence: int = constants.WHENCE_START) -> int:
-        """Unsupported."""
-        raise io.UnsupportedOperation
-
-    def truncate(self, size: int | None = None) -> int:
-        """Unsupported."""
-        raise io.UnsupportedOperation
-
     def tell(self) -> int:
         """Return the current stream position."""
         self._checkClosed()
@@ -1127,11 +1112,6 @@ class MultipartWriter(io.BufferedIOBase):
     #
     # io.BufferedIOBase methods.
     #
-    def detach(self) -> io.RawIOBase:
-        """Unsupported."""
-        msg = "detach() not supported"
-        raise io.UnsupportedOperation(msg)
-
     def write(self, b: Buffer) -> int:
         """Write the given buffer to the S3 file.
 
@@ -1188,6 +1168,7 @@ class MultipartWriter(io.BufferedIOBase):
 
         The returned object points to the same S3 object as this instance.
         Changes to the returned object will not affect the current instance.
+        Deprecated: call ``resource.Object(bucket, key)`` yourself.
 
         Args:
             resource: A ``boto3.resource`` instance.
@@ -1195,6 +1176,7 @@ class MultipartWriter(io.BufferedIOBase):
         Returns:
             A ``boto3.s3.Object`` for the same bucket and key.
         """
+        warnings.warn(_TO_BOTO3_DEPRECATED, DeprecationWarning, stacklevel=2)
         assert resource, "resource must be a boto3.resource instance"  # noqa: S101  # internal precondition; misuse should crash loudly
         return resource.Object(self._bucket, self._key)
 
@@ -1211,7 +1193,6 @@ class MultipartWriter(io.BufferedIOBase):
             self._buf.tell(),
             self._total_bytes / 1024.0**3,
         )
-        self._buf.seek(0)
 
         #
         # Network problems in the middle of an upload are particularly
@@ -1219,16 +1200,7 @@ class MultipartWriter(io.BufferedIOBase):
         # of a temporary connection problem, so this part needs to be
         # especially robust.
         #
-        upload = RETRY._do(  # noqa: SLF001  # intra-package coupling
-            functools.partial(
-                self._client.upload_part,
-                Bucket=self._bucket,
-                Key=self._key,
-                UploadId=self._upload_id,
-                PartNumber=part_num,
-                Body=self._buf,
-            )
-        )
+        upload = self._do_or_terminate(functools.partial(self._send_part, part_num))
 
         self._parts.append({"ETag": upload["ETag"], "PartNumber": part_num})
         logger.debug("%s: upload of part_num #%i finished", self, part_num)
@@ -1238,9 +1210,27 @@ class MultipartWriter(io.BufferedIOBase):
         self._buf.seek(0)
         self._buf.truncate(0)
 
-    def __enter__(self) -> Self:
-        """Enter the multipart writer context manager."""
-        return self
+    def _do_or_terminate(self, partial: functools.partial[Any]) -> Any:
+        try:
+            return RETRY._do(partial)  # noqa: SLF001  # intra-package coupling
+        except BaseException:
+            # The caller sees this error, so close() (e.g. from __del__) must not complete the upload later
+            try:
+                self.terminate()
+            except Exception:
+                logger.exception("%s: failed to abort the multipart upload", self)
+            raise
+
+    def _send_part(self, part_num: int) -> UploadPartOutputTypeDef:
+        assert self._upload_id is not None  # noqa: S101  # only called during an active upload
+        self._buf.seek(0)  # a failed attempt may have read the buffer already
+        return self._client.upload_part(
+            Bucket=self._bucket,
+            Key=self._key,
+            UploadId=self._upload_id,
+            PartNumber=part_num,
+            Body=self._buf,
+        )
 
     def __exit__(
         self,
@@ -1394,10 +1384,6 @@ class SinglepartWriter(io.BufferedIOBase):
     #
     # Internal methods.
     #
-    def __enter__(self) -> Self:
-        """Enter the singlepart writer context manager."""
-        return self
-
     def __exit__(
         self,
         exc_type: type[BaseException] | None,
@@ -1472,13 +1458,13 @@ def iter_bucket(  # noqa: PLR0913  # legacy public API; refactor in a dedicated 
     Example:
         >>> # get all JSON files under "mybucket/foo/"
         >>> for key, content in iter_bucket(
-        ...         bucket_name, prefix='foo/',
-        ...         accept_key=lambda key: key.endswith('.json')):
-        ...     print key, len(content)
+        ...     bucket_name, prefix="foo/", accept_key=lambda key: key.endswith(".json")
+        ... ):
+        ...     print(key, len(content))
 
         >>> # limit to 10k files, using 32 parallel workers (default is 16)
         >>> for key, content in iter_bucket(bucket_name, key_limit=10000, workers=32):
-        ...     print key, len(content)
+        ...     print(key, len(content))
     """
     if accept_key is None:
         accept_key = _accept_all

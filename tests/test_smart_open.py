@@ -14,6 +14,7 @@ import hashlib
 import io
 import logging
 import os
+import pathlib
 import tempfile
 import unittest
 from unittest import mock
@@ -580,6 +581,20 @@ def test_windows_file_uri(tmp_path, extension):
     path.write_bytes(gzip.compress(SAMPLE_BYTES) if extension else SAMPLE_BYTES)
     with smart_open.open(path.as_uri(), "rb") as stream:
         assert stream.read() == SAMPLE_BYTES
+
+
+@pytest.mark.parametrize("prefix", ["", "file://"])
+@pytest.mark.parametrize("name", ["data[1].txt", "data[1].txt.gz", "data\uff1a1.txt"])
+def test_local_file_name_invalid_as_url_host(tmp_path, monkeypatch, prefix, name):
+    """Like the built-in open, accept file names that urlsplit rejects as a host."""
+    monkeypatch.chdir(tmp_path)
+    for path in (name, tmp_path / name):
+        with smart_open.open(f"{prefix}{path}", "wb") as fout:
+            fout.write(SAMPLE_BYTES)
+        assert (tmp_path / name).exists()
+        with smart_open.open(f"{prefix}{path}", "rb") as fin:
+            assert fin.read() == SAMPLE_BYTES
+        (tmp_path / name).unlink()
 
 
 class SmartOpenHttpTest(unittest.TestCase):
@@ -1426,8 +1441,8 @@ class SmartOpenTest(unittest.TestCase):
     def test_newline(self):
         """Newline."""
         with mock.patch(_BUILTIN_OPEN, mock.Mock(return_value=self.bytesio)) as mock_open:
-            smart_open.open("/some/file.txt", "wb+", newline="\n")
-            mock_open.assert_called_with("/some/file.txt", "wb+", buffering=-1, newline="\n")
+            smart_open.open("/some/file.txt", "w+", newline="\n")
+            mock_open.assert_called_with("/some/file.txt", "w+", buffering=-1, newline="\n")
 
     def test_newline_csv(self):
         """Newline csv."""
@@ -2259,21 +2274,38 @@ def test_abort_when_outer_exit_fails(extension):
         assert client.list_multipart_uploads(Bucket="test-bucket").get("Uploads", []) == []
 
 
+@pytest.mark.parametrize("key", ["key.txt", "key.txt.gz"])
 @mock_s3
-def test_to_boto3():
-    """To boto3."""
+def test_to_boto3(key):
+    """Promote to_boto3 to the text and gzip wrappers, and warn on the line that calls it."""
     resource = _resource("s3")
     resource.create_bucket(Bucket="mybucket")
-    #
-    # If we don't specify encoding explicitly, the platform-dependent encoding
-    # will be used, and it may not necessarily support Unicode, breaking this
-    # test under Windows on github actions.
-    #
-    with smart_open.open("s3://mybucket/key.txt", "wt", encoding="utf-8") as fout:
-        fout.write("я бегу по вызженной земле, гермошлем захлопнув на ходу")  # noqa: RUF001  # fixture deliberately uses Cyrillic characters
-        obj = fout.to_boto3(resource)
-    assert obj.bucket_name == "mybucket"
-    assert obj.key == "key.txt"
+    for mode in ("w", "r"):
+        with (
+            smart_open.open(f"s3://mybucket/{key}", mode) as fobj,
+            pytest.warns(DeprecationWarning, match="removed in smart_open 11") as caught,
+        ):
+            obj = fobj.to_boto3(resource)
+        assert (obj.bucket_name, obj.key) == ("mybucket", key)
+        assert [warning.filename for warning in caught] == [__file__]
+
+
+@pytest.mark.parametrize("name", ["file.txt", "file.txt.gz"])
+@pytest.mark.parametrize(
+    ("argument", "expected"), [({"encoding": "utf-8"}, "text"), ({"errors": "ignore"}, b"text")]
+)
+def test_text_argument_in_binary_mode_warns(tmp_path, name, argument, expected):
+    """Warn on the line of the caller, also through a patched pathlib, and open the file as before."""
+    path = tmp_path / name
+    with smart_open.open(path, "w") as fout:
+        fout.write("text")
+    with smart_open.smart_open_lib.patch_pathlib():
+        for opener in (functools.partial(smart_open.open, path), path.open):
+            with pytest.warns(DeprecationWarning, match="'rb'") as caught:
+                fin = opener("rb", **argument)
+            with fin:
+                assert fin.read() == expected
+            assert [warning.filename for warning in caught] == [__file__]
 
 
 @pytest.mark.parametrize(
@@ -2309,6 +2341,33 @@ def test_credentials_stay_out_of_debug_log(uri, transport, transport_params, sec
     mock_transport.assert_called_once()
     for secret in secrets:
         assert secret not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("uri", "expected"),
+    [
+        ("results:v2.csv", ""),
+        ("C:\\data[1].txt", ""),
+        ("hdfs:/path", "hdfs"),
+        ("nodeps:path", "nodeps"),
+    ],
+)
+def test_sniff_scheme_without_slashes(monkeypatch, uri, expected):
+    """On every platform, the text before a colon is a scheme only if smart_open knows it."""
+    monkeypatch.setitem(smart_open.transport._ERRORS, "nodeps", "nodeps")
+    assert smart_open_lib._sniff_scheme(uri) == expected
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows does not allow a colon in a file name")
+@pytest.mark.parametrize("path_type", [str, pathlib.Path])
+def test_open_relative_file_name_with_colon(tmp_path, monkeypatch, path_type):
+    """Like the built-in open, write and read a relative file name that contains a colon."""
+    monkeypatch.chdir(tmp_path)
+    with smart_open.open(path_type("results:v2.csv"), "w") as fout:
+        fout.write(SAMPLE_TEXT)
+    assert (tmp_path / "results:v2.csv").read_text() == SAMPLE_TEXT
+    with smart_open.open(path_type("results:v2.csv")) as fin:
+        assert fin.read() == SAMPLE_TEXT
 
 
 if __name__ == "__main__":

@@ -44,7 +44,6 @@ import smart_open.s3
 BUCKET_NAME = "test-smartopen"
 KEY_NAME = "test-key"
 WRITE_KEY_NAME = "test-write-key"
-ENABLE_MOTO_SERVER = os.environ.get("SO_ENABLE_MOTO_SERVER") == "1"
 
 #
 # This is a hack to keep moto happy
@@ -108,33 +107,6 @@ class BaseTest(unittest.TestCase):
             assert expected_api_calls == api_calls
         finally:
             patcher.stop()
-
-
-@unittest.skipUnless(ENABLE_MOTO_SERVER, "The test case needs a Moto server running on the local 5000 port.")
-class SeekableRawReaderTest(unittest.TestCase):
-    """Tests for Seekable Raw Reader."""
-
-    def setUp(self):
-        """SetUp."""
-        self._body = b"123456"
-        self._local_resource = boto3.resource("s3", endpoint_url="http://localhost:5000")
-        self._local_resource.Bucket(BUCKET_NAME).create()
-        self._local_resource.Object(BUCKET_NAME, KEY_NAME).put(Body=self._body)
-        self._local_client = boto3.client("s3", endpoint_url="http://localhost:5000")
-
-    def tearDown(self):
-        """TearDown."""
-        self._local_resource.Object(BUCKET_NAME, KEY_NAME).delete()
-        self._local_resource.Bucket(BUCKET_NAME).delete()
-
-    def test_read_from_a_closed_body(self):
-        """Read from a closed body."""
-        reader = smart_open.s3._SeekableRawReader(
-            self._local_client, BUCKET_NAME, KEY_NAME
-        )  # test reaches into private state
-        assert reader.read(1) == b"1"
-        reader._body.close()  # test reaches into private state
-        assert reader.read(2) == b"23"
 
 
 class CrapStream(io.BytesIO):
@@ -208,6 +180,22 @@ class IncrementalBackoffTest(unittest.TestCase):
             # Make sure our incremental backoff is actually happening here.
             #
             mock_sleep.assert_has_calls([mock.call(s) for s in (1, 2, 4, 8, 16)])
+
+    def test_every_body_is_empty(self):
+        """An empty body before the end of the object is retried with backoff, not requested forever."""
+        client = mock.Mock()
+        client.get_object.side_effect = [  # the first body, then one per retry
+            {
+                "Body": io.BytesIO(),
+                "ContentRange": "bytes 0-9/10",
+                "ResponseMetadata": {"RetryAttempts": 0, "HTTPStatusCode": 206},
+            }
+            for _ in range(6)
+        ]
+        reader = smart_open.s3._SeekableRawReader(client, "bucket", "key")  # test reaches into private state
+        with mock.patch("time.sleep") as mock_sleep, pytest.raises(OSError, match="failed to read"):
+            reader.read()
+        assert mock_sleep.call_args_list == [mock.call(s) for s in (1, 2, 4, 8, 16)]
 
     def test_every_second_read_fails(self):
         """Can we read from a stream that raises exceptions from time to time?"""
@@ -459,7 +447,11 @@ class ReaderTest(BaseTest):
     def test_to_boto3(self):
         """To boto3."""
         # set defer_seek to verify that to_boto3() doesn't trigger an unnecessary API call
-        with self.assertApiCalls(), smart_open.s3.Reader(BUCKET_NAME, KEY_NAME, defer_seek=True) as fin:
+        with (
+            self.assertApiCalls(),
+            smart_open.s3.Reader(BUCKET_NAME, KEY_NAME, defer_seek=True) as fin,
+            pytest.warns(DeprecationWarning, match="to_boto3"),
+        ):
             returned_obj = fin.to_boto3(_resource("s3"))
 
         boto3_body = returned_obj.get()["Body"].read()
@@ -685,6 +677,39 @@ class MultipartWriterTest(unittest.TestCase):
 
         assert output == []
 
+    def test_write_no_data_keeps_upload_options(self):
+        """Does an empty file get the options passed for the multipart upload?"""
+        options = {"ContentType": "text/csv", "Metadata": {"owner": "me"}, "ServerSideEncryption": "aws:kms"}
+        client_kwargs = {
+            # put_object does not accept ChecksumType
+            "S3.Client.create_multipart_upload": {
+                **options,
+                "ContentType": "a/b",
+                "ChecksumType": "FULL_OBJECT",
+            },
+            "S3.Client.put_object": {"ContentType": "text/csv"},
+        }
+        with smart_open.s3.open(BUCKET_NAME, WRITE_KEY_NAME, "wb", client_kwargs=client_kwargs):
+            pass
+
+        head = _resource("s3").meta.client.head_object(Bucket=BUCKET_NAME, Key=WRITE_KEY_NAME)
+        assert head["ContentLength"] == 0
+        assert {name: head.get(name) for name in options} == options
+
+    def test_write_no_data_does_not_replace_existing_file(self):
+        """Does an empty file respect a request not to overwrite?"""
+        with smart_open.s3.open(BUCKET_NAME, WRITE_KEY_NAME, "wb") as fout:
+            fout.write(b"first")
+
+        client_kwargs = {"S3.Client.complete_multipart_upload": {"IfNoneMatch": "*"}}
+        fout = smart_open.s3.open(BUCKET_NAME, WRITE_KEY_NAME, "wb", client_kwargs=client_kwargs)
+        with pytest.raises(botocore.exceptions.ClientError, match="PreconditionFailed"):
+            fout.close()
+        assert fout.closed
+
+        with smart_open.s3.open(BUCKET_NAME, WRITE_KEY_NAME, "rb") as fin:
+            assert fin.read() == b"first"
+
     def test_gzip(self):
         """Gzip."""
         expected = "а не спеть ли мне песню... о любви".encode()  # noqa: RUF001  # fixture deliberately uses Cyrillic characters
@@ -761,7 +786,8 @@ class MultipartWriterTest(unittest.TestCase):
 
         with smart_open.s3.open(BUCKET_NAME, KEY_NAME, "wb") as fout:
             fout.write(contents)
-            returned_obj = fout.to_boto3(_resource("s3"))
+            with pytest.warns(DeprecationWarning, match="to_boto3"):
+                returned_obj = fout.to_boto3(_resource("s3"))
 
         boto3_body = returned_obj.get()["Body"].read()
         assert contents == boto3_body
@@ -943,6 +969,76 @@ def test_multipart_writer_failed_terminate_never_completes():
     fout.close()  # what io.IOBase.__del__ does when the writer is garbage collected
     with pytest.raises(OSError, match="The specified key does not exist"):
         smart_open.s3.open(BUCKET_NAME, WRITE_KEY_NAME, "rb")
+
+
+@pytest.mark.parametrize(
+    ("request_name", "method", "args"),
+    [
+        ("upload_part", "write", [b"x" * smart_open.s3.MIN_PART_SIZE]),
+        ("upload_part", "close", []),
+        ("complete_multipart_upload", "close", []),
+    ],
+)
+@mock_s3
+def test_multipart_writer_failed_request_never_completes(request_name, method, args):
+    """Abort the upload when a part or the completion fails, so that nothing is stored after the error."""
+    _resource("s3").create_bucket(Bucket=BUCKET_NAME).wait_until_exists()
+    fout = smart_open.s3.MultipartWriter(BUCKET_NAME, WRITE_KEY_NAME, part_size=smart_open.s3.MIN_PART_SIZE)
+    fout.write(b"x" * (smart_open.s3.MIN_PART_SIZE + 1))  # uploads one part and buffers one byte
+    client = fout._client  # test reaches into private state
+    timeout = botocore.exceptions.ReadTimeoutError(endpoint_url="https://s3")
+    with (
+        mock.patch.object(client, request_name, side_effect=timeout),
+        pytest.raises(botocore.exceptions.ReadTimeoutError),
+    ):
+        getattr(fout, method)(*args)
+
+    fout.close()  # what io.IOBase.__del__ does when the writer is garbage collected
+    assert "Uploads" not in client.list_multipart_uploads(Bucket=BUCKET_NAME)
+    with pytest.raises(FileNotFoundError):
+        smart_open.s3.open(BUCKET_NAME, WRITE_KEY_NAME, "rb")
+
+
+@mock_s3
+def test_multipart_writer_failed_abort_keeps_first_error():
+    """Raise the error that made the upload fail, not the error of the abort that follows it."""
+    _resource("s3").create_bucket(Bucket=BUCKET_NAME).wait_until_exists()
+    timeout = botocore.exceptions.ReadTimeoutError(endpoint_url="https://s3")
+    refused = botocore.exceptions.EndpointConnectionError(endpoint_url="https://s3")
+    fout = smart_open.open(f"s3://{BUCKET_NAME}/{WRITE_KEY_NAME}", "wb")
+    client = fout._client  # test reaches into private state
+    with (
+        mock.patch.object(client, "upload_part", side_effect=timeout),
+        mock.patch.object(client, "abort_multipart_upload", side_effect=refused),
+        pytest.raises(botocore.exceptions.ReadTimeoutError),
+        fout,
+    ):
+        fout.write(b"data")
+
+
+@mock_s3
+def test_multipart_writer_retry_sends_whole_part():
+    """Send the part from its start again when the first attempt already read the buffer."""
+    _resource("s3").create_bucket(Bucket=BUCKET_NAME).wait_until_exists()
+    fout = smart_open.s3.MultipartWriter(BUCKET_NAME, WRITE_KEY_NAME)
+    upload_part = fout._client.upload_part  # test reaches into private state
+
+    def fail_after_sending_once(**kwargs):
+        if upload.call_count == 1:
+            kwargs["Body"].read()  # the request body was sent before S3 answered with the error
+            raise botocore.exceptions.ClientError({"Error": {"Code": "NoSuchUpload"}}, "UploadPart")
+        return upload_part(**kwargs)
+
+    with (
+        mock.patch.object(smart_open.s3.RETRY, "sleep_seconds", 0),
+        mock.patch.object(fout._client, "upload_part", side_effect=fail_after_sending_once) as upload,
+    ):
+        fout.write(b"hello")
+        fout.close()
+
+    assert upload.call_count == 2  # test uses inline magic value
+    with smart_open.s3.open(BUCKET_NAME, WRITE_KEY_NAME, "rb") as fin:
+        assert fin.read() == b"hello"
 
 
 @mock_s3

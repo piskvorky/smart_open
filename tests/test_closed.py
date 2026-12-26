@@ -39,7 +39,7 @@ def check_closed(f, calls):
     f.close()
     f.close()  # closing twice is a no-op
     assert f.closed
-    for call in calls:
+    for call in [*calls, lambda f: f.__enter__()]:
         with pytest.raises(ValueError, match=CLOSED):
             call(f)
 
@@ -137,3 +137,14 @@ def test_azure_append_writer(azure_client):
     """Closed Azure append writer."""
     params = {"client": azure_client}
     check_closed(smart_open.open("azure://container/new", "ab", transport_params=params), WRITE + TELL)
+
+
+@pytest.mark.parametrize("uri", ["s3://bucket/key", "azure://container/blob"])
+@pytest.mark.parametrize("mode", ["rb", "wb"])
+def test_unsupported(uri, mode, s3_client, azure_client):
+    """Refuse what an open stream cannot do with io.UnsupportedOperation, like io.BufferedIOBase."""
+    params = {"client": s3_client if uri.startswith("s3") else azure_client}
+    with smart_open.open(uri, mode, transport_params=params) as f:
+        for call in [f.detach, f.truncate] if mode == "rb" else [f.detach, f.truncate, lambda: f.seek(0)]:
+            with pytest.raises(io.UnsupportedOperation):
+                call()
