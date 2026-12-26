@@ -91,3 +91,18 @@ def test_failed_last_part_is_uploaded_once():
     posts = [call.request for call in responses.calls if call.request.method == "POST"]
     assert [request.body for request in posts if request.body] == [b"hello"]
     assert fout.closed
+
+
+@pytest.mark.parametrize("params", [{}, {"timeout": 7}])
+@responses.activate
+def test_timeout_applies_to_every_request(params):
+    """Pass the timeout on to the namenode and to the datanode it redirects to, and wait forever by default."""
+    namenode, datanode = "http://namenode:50070/webhdfs/v1/file", "http://datanode:50075/webhdfs/v1/file"
+    for method, status in ((responses.PUT, 201), (responses.POST, 200), (responses.GET, 200)):
+        responses.add(method, namenode, status=307, headers={"location": datanode})
+        responses.add(method, datanode, status=status, body=b"hello" if method == responses.GET else b"")
+    with smart_open.open("webhdfs://namenode:50070/file", "wb", transport_params=params) as fout:
+        fout.write(b"hello")
+    with smart_open.open("webhdfs://namenode:50070/file", "rb", transport_params=params) as fin:
+        assert fin.read() == b"hello"
+    assert [call.request.req_kwargs["timeout"] for call in responses.calls] == [params.get("timeout")] * 6
