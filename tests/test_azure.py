@@ -48,6 +48,14 @@ GZIP_CONTENT_SETTINGS = azure.storage.blob.ContentSettings(content_encoding="gzi
 logger = logging.getLogger(__name__)
 
 
+class FakeStorageStreamDownloader(io.BytesIO):
+    """In-memory fake of the stream that download_blob returns."""
+
+    def readall(self):
+        """Read everything."""
+        return self.read()
+
+
 class FakeBlobClient:
     """In-memory fake of Blob Client."""
 
@@ -80,14 +88,12 @@ class FakeBlobClient:
 
     def download_blob(self, offset=None, length=None, max_concurrency=1, decompress=True):  # noqa: FBT002  # SDK signature
         """Download blob, decoding the requested range by its Content-Encoding like the SDK does."""
-        if offset is None:
-            return self.__contents
-        self.__contents.seek(offset)
+        self.__contents.seek(offset or 0)
         data = self.__contents.read(length)
         content_settings = self.metadata.get("content_settings")
         if decompress and content_settings and content_settings.content_encoding == "gzip":
             data = zlib.decompressobj(wbits=zlib.MAX_WBITS | 16).decompress(data)
-        return io.BytesIO(data)
+        return FakeStorageStreamDownloader(data)
 
     def get_blob_properties(self):
         """Get blob properties."""
@@ -156,7 +162,7 @@ class FakeBlobClientTest(unittest.TestCase):
         """Upload blob."""
         data = b"Lorem ipsum"
         self.blob_client.upload_blob(data)
-        actual = self.blob_client.download_blob().read()
+        actual = self.blob_client.download_blob().readall()
         assert actual == data
 
 
@@ -277,7 +283,7 @@ class FakeContainerClientTest(unittest.TestCase):
         data = b"Lorem ipsum"
         self.container_client.upload_blob(blob_name, data)
         blob_client = self.container_client.get_blob_client(blob_name)
-        actual = self.container_client.download_blob(blob_client).read()
+        actual = self.container_client.download_blob(blob_client).readall()
         assert actual == data
 
 

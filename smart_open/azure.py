@@ -214,11 +214,7 @@ class _RawReader:
             decompress=False,
         )
         logger.debug("reading with a max concurrency of %d", self._concurrency)
-        if isinstance(stream, azure.storage.blob.StorageStreamDownloader):
-            binary = stream.readall()
-        else:
-            binary = stream.read()
-        return cast("bytes", binary)
+        return cast("bytes", stream.readall())
 
 
 class Reader(io.BufferedIOBase):
