@@ -583,6 +583,20 @@ def test_windows_file_uri(tmp_path, extension):
         assert stream.read() == SAMPLE_BYTES
 
 
+@pytest.mark.parametrize("prefix", ["", "file://"])
+@pytest.mark.parametrize("name", ["data[1].txt", "data[1].txt.gz", "data\uff1a1.txt"])
+def test_local_file_name_invalid_as_url_host(tmp_path, monkeypatch, prefix, name):
+    """Like the built-in open, accept file names that urlsplit rejects as a host."""
+    monkeypatch.chdir(tmp_path)
+    for path in (name, tmp_path / name):
+        with smart_open.open(f"{prefix}{path}", "wb") as fout:
+            fout.write(SAMPLE_BYTES)
+        assert (tmp_path / name).exists()
+        with smart_open.open(f"{prefix}{path}", "rb") as fin:
+            assert fin.read() == SAMPLE_BYTES
+        (tmp_path / name).unlink()
+
+
 class SmartOpenHttpTest(unittest.TestCase):
     """Test reading from HTTP connections in various ways."""
 

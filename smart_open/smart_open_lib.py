@@ -41,7 +41,8 @@ DEFAULT_ENCODING = locale.getpreferredencoding(do_setlocale=False)
 
 def _sniff_scheme(uri_as_string: str) -> str:
     """Returns the scheme of the URL only, as a string."""
-    scheme = urllib.parse.urlsplit(uri_as_string).scheme
+    # leave out the host: urlsplit rejects file names such as "file://a[1].txt"
+    scheme = urllib.parse.urlsplit(uri_as_string.partition("//")[0]).scheme
     #
     # A colon is legal in a local file name and follows a Windows drive letter,
     # so without "://" only a known scheme counts, e.g. hdfs:/path
