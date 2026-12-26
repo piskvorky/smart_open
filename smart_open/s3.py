@@ -700,14 +700,19 @@ class _SeekableRawReader:
         #
         def retry_read(attempts: tuple[int, ...] = (1, 2, 4, 8, 16)) -> bytes:
             for seconds in attempts:
-                if self.closed:
+                reopened = self.closed
+                if reopened:
                     self._open_body()
                 body = self._body
                 assert body is not None  # noqa: S101  # _open_body (re)opens the body when closed
+                assert self._content_length is not None  # noqa: S101  # _open_body populates _content_length
                 try:
-                    if size_limit == inf:
-                        return body.read()
-                    return body.read(size - binary_collected.tell())
+                    binary = body.read() if size_limit == inf else body.read(size - binary_collected.tell())
+                    remaining = self._content_length - self._position
+                    if binary or not reopened or remaining <= 0:
+                        return binary
+                    # a new body is empty before the end of the object, which botocore misses without a Content-Length
+                    raise botocore.exceptions.IncompleteReadError(actual_bytes=0, expected_bytes=remaining)
                 except (
                     ConnectionResetError,
                     botocore.exceptions.BotoCoreError,
@@ -727,7 +732,6 @@ class _SeekableRawReader:
                 msg,
             )
 
-        empty_reads = 0
         while (
             self._content_length is None  # very first read call
             or (
@@ -740,19 +744,6 @@ class _SeekableRawReader:
             binary_collected.write(binary)
             if not binary:  # end of stream
                 self.close()
-                # A single empty read is expected at the end of a range_chunk_size
-                # window; the next request opens the following range. If that new
-                # body is empty too, the server ended the stream before the
-                # advertised content length, and retrying forever would loop.
-                empty_reads += 1
-                if empty_reads > 1:
-                    msg = (
-                        f"{self}: unexpected end of stream at position {self._position} "
-                        f"(content length: {self._content_length})"
-                    )
-                    raise OSError(msg)
-            else:
-                empty_reads = 0
 
         return binary_collected.getvalue()
 
