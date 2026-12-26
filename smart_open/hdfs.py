@@ -49,15 +49,10 @@ def parse_uri(uri_as_string: str) -> _HDFSUri:
 
     # Preserve the full URI when netloc is set so the hdfs CLI can route to
     # the right cluster; otherwise (e.g. "hdfs:///path/file") pass the
-    # absolute path to the CLI. A path that does not start with "/" is not
-    # an absolute HDFS path: the CLI would parse it as its own URI or as an
-    # option, so "hdfs:file:///etc/passwd" would read a local file and
-    # "hdfs:s3a://bucket/key" would use another filesystem entirely.
+    # absolute path to the CLI. Without the leading slash, the CLI would read
+    # "hdfs:file:///etc/passwd" from the local disk.
     uri_path = uri_as_string if split_uri.netloc else split_uri.path
-    if not split_uri.netloc and not uri_path.startswith("/"):
-        msg = f"invalid HDFS URI: {uri_as_string!r}"
-        raise RuntimeError(msg)
-    if not uri_path or uri_path == "/":
+    if uri_path == "/" or not (split_uri.netloc or uri_path.startswith("/")):
         msg = f"invalid HDFS URI: {uri_as_string!r}"
         raise RuntimeError(msg)
 
