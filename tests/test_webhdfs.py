@@ -78,6 +78,22 @@ def test_allows_paths_and_parameters_that_stay_put(uri, url):
         assert fin.read() == b"hello"
 
 
+@pytest.mark.parametrize(
+    ("webhdfs_uri", "http_uri"),
+    [
+        ("webhdfs://host:14000/path/file", "http://host:14000/webhdfs/v1/path/file"),
+        ("webhdfs://host:14000/path/file?a=1", "http://host:14000/webhdfs/v1/path/file?a=1"),
+        ("webhdfs://user@host:14000/path", "http://host:14000/webhdfs/v1/path?user.name=user"),
+        ("webhdfs://user@host:14000/path?a=1", "http://host:14000/webhdfs/v1/path?a=1&user.name=user"),
+        ("webhdfs://[::1]:14000/path", "http://[::1]:14000/webhdfs/v1/path"),
+        ("webhdfs://a%40b@host:14000/path", "http://host:14000/webhdfs/v1/path?user.name=a%40b"),
+    ],
+)
+def test_convert_to_http_uri(webhdfs_uri, http_uri):
+    """Move the username to the query, and keep the host, path and query."""
+    assert smart_open.webhdfs._convert_to_http_uri(webhdfs_uri) == http_uri
+
+
 @responses.activate
 def test_failed_last_part_is_uploaded_once():
     """Mark the writer closed when close() raises, because closing it again would append the last part again."""
@@ -93,6 +109,26 @@ def test_failed_last_part_is_uploaded_once():
         fout.write(b"hello")
     posts = [call.request for call in responses.calls if call.request.method == "POST"]
     assert [request.body for request in posts if request.body] == [b"hello"]
+    assert fout.closed
+
+
+@pytest.mark.parametrize(("min_part_size", "bodies"), [(5, [b"hello"]), (50, [])])
+@responses.activate
+def test_failed_with_block_uploads_nothing_more(min_part_size, bodies):
+    """Drop the buffered bytes when the block raises, because an append failed or because of the caller's data."""
+    url, datanode = "http://namenode:50070/webhdfs/v1/file", "http://datanode:50075/webhdfs/v1/file"
+    for method in (responses.PUT, responses.POST):
+        responses.add(method, url, status=307, headers={"location": datanode})
+    responses.add(responses.PUT, datanode, status=201)
+    responses.add(responses.POST, datanode, status=500)
+    params = {"min_part_size": min_part_size}
+    with (
+        pytest.raises((smart_open.webhdfs.WebHdfsException, TypeError)),
+        smart_open.open("webhdfs://namenode:50070/file", "wb", transport_params=params) as fout,
+    ):
+        fout.writelines([b"hello", None])
+    posts = [call.request for call in responses.calls if call.request.method == "POST"]
+    assert [request.body for request in posts if request.body] == bodies
     assert fout.closed
 
 

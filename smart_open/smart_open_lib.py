@@ -67,18 +67,9 @@ def parse_uri(uri_as_string: str) -> tuple[Any, ...]:
     submodule = transport.get_transport(scheme)
     as_dict = submodule.parse_uri(uri_as_string)
 
-    #
-    # The conversion to a namedtuple is just to keep the old tests happy while
-    # I'm still refactoring.
-    #
     Uri = collections.namedtuple("Uri", sorted(as_dict.keys()))  # noqa: PYI024  # legacy public type
     return Uri(**as_dict)
 
-
-#
-# To keep old unit tests happy while I'm refactoring.
-#
-_parse_uri = parse_uri
 
 _builtin_open = open
 

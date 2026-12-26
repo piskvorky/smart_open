@@ -13,6 +13,7 @@ import time
 import unittest
 import unittest.mock
 import uuid
+import zlib
 from collections import OrderedDict
 from typing import Literal
 
@@ -41,7 +42,17 @@ _AZURITE_DEFAULT_CONNECT_STR = (
 )
 CONNECT_STR = os.environ.get("SO_AZURE_CONNECTION_STRING", _AZURITE_DEFAULT_CONNECT_STR)
 
+GZIP_CONTENT_SETTINGS = azure.storage.blob.ContentSettings(content_encoding="gzip")
+
 logger = logging.getLogger(__name__)
+
+
+class FakeStorageStreamDownloader(io.BytesIO):
+    """In-memory fake of the stream that download_blob returns."""
+
+    def readall(self):
+        """Read everything."""
+        return self.read()
 
 
 class FakeBlobClient:
@@ -74,12 +85,14 @@ class FakeBlobClient:
         """Delete blob."""
         self._container_client.delete_blob(self)
 
-    def download_blob(self, offset=None, length=None, max_concurrency=1):
-        """Download blob."""
-        if offset is None:
-            return self.__contents
-        self.__contents.seek(offset)
-        return io.BytesIO(self.__contents.read(length))
+    def download_blob(self, offset=None, length=None, max_concurrency=1, decompress=True):  # noqa: FBT002  # SDK signature
+        """Download blob, decoding the requested range by its Content-Encoding like the SDK does."""
+        self.__contents.seek(offset or 0)
+        data = self.__contents.read(length)
+        content_settings = self.metadata.get("content_settings")
+        if decompress and content_settings and content_settings.content_encoding == "gzip":
+            data = zlib.decompressobj(wbits=zlib.MAX_WBITS | 16).decompress(data)
+        return FakeStorageStreamDownloader(data)
 
     def get_blob_properties(self):
         """Get blob properties."""
@@ -119,7 +132,9 @@ class FakeBlobClient:
             if metadata is not None:
                 self.set_blob_metadata(metadata)
             self.__contents = io.BytesIO(data[:length])
-            self.set_blob_metadata({"size": len(data[:length])})
+            self.set_blob_metadata(
+                {"size": len(data[:length]), "content_settings": kwargs.get("content_settings")}
+            )
             self._blob_type = blob_type
             self._exists = True
         self._container_client.register_blob_client(self)
@@ -146,7 +161,7 @@ class FakeBlobClientTest(unittest.TestCase):
         """Upload blob."""
         data = b"Lorem ipsum"
         self.blob_client.upload_blob(data)
-        actual = self.blob_client.download_blob().read()
+        actual = self.blob_client.download_blob().readall()
         assert actual == data
 
 
@@ -197,10 +212,10 @@ class FakeContainerClient:
         """List blobs."""
         return list(self.__blob_clients.keys())
 
-    def upload_blob(self, blob_name, data):
+    def upload_blob(self, blob_name, data, **kwargs):
         """Upload blob."""
         blob_client = FakeBlobClient(self, blob_name)
-        blob_client.upload_blob(data)
+        blob_client.upload_blob(data, **kwargs)
         self.__blob_clients[blob_name] = blob_client
 
     def register_blob_client(self, blob_client):
@@ -267,7 +282,7 @@ class FakeContainerClientTest(unittest.TestCase):
         data = b"Lorem ipsum"
         self.container_client.upload_blob(blob_name, data)
         blob_client = self.container_client.get_blob_client(blob_name)
-        actual = self.container_client.download_blob(blob_client).read()
+        actual = self.container_client.download_blob(blob_client).readall()
         assert actual == data
 
 
@@ -382,7 +397,7 @@ def cleanup_container():
     container_client.delete_blobs(delete_snapshots="include")
 
 
-def put_to_container(blob_name, contents, num_attempts=12, sleep_time=5):
+def put_to_container(blob_name, contents, num_attempts=12, sleep_time=5, **kwargs):
     """Put to container."""
     logger.debug("%r", locals())
 
@@ -394,7 +409,7 @@ def put_to_container(blob_name, contents, num_attempts=12, sleep_time=5):
     for _attempt in range(num_attempts):
         try:
             container_client = get_container_client()
-            container_client.upload_blob(blob_name, contents)
+            container_client.upload_blob(blob_name, contents, **kwargs)
         except azure.core.exceptions.ResourceNotFoundError:
             logger.exception("caught error, retrying")
             time.sleep(sleep_time)
@@ -594,6 +609,33 @@ class ReaderTest(unittest.TestCase):
             actual = zipfile.read()
 
         assert expected == actual
+
+    def test_read_content_encoding(self):
+        """Are the stored bytes returned when the blob has a Content-Encoding?"""
+        content = gzip.compress(b"".join(b"%d hello\n" % i for i in range(1000)))
+        blob_name = f"test_read_content_encoding_{BLOB_NAME}"
+        put_to_container(blob_name, contents=content, content_settings=GZIP_CONTENT_SETTINGS)
+
+        fin = smart_open.azure.Reader(CONTAINER_NAME, blob_name, CLIENT, buffer_size=1024)
+        assert fin.read(1500) == content[:1500]
+        assert fin.read() == content[1500:]
+        assert fin.tell() == len(content)
+        fin.seek(100)
+        assert fin.read(1500) == content[100:1600]
+
+    def test_open_content_encoding(self):
+        """Is a compressed blob with a Content-Encoding decompressed once, and completely?"""
+        expected = b"".join(b"%d hello\n" % i for i in range(1000))
+        settings = {"content_settings": GZIP_CONTENT_SETTINGS}
+        transport_params = {"client": CLIENT, "buffer_size": 1024}
+        for suffix, compression in ((".gz", "infer_from_extension"), (".txt", ".gz")):
+            blob_name = f"test_open_content_encoding_{BLOB_NAME}{suffix}"
+            put_to_container(blob_name, contents=gzip.compress(expected), **settings)
+            uri = f"azure://{CONTAINER_NAME}/{blob_name}"
+            with smart_open.open(
+                uri, "rb", compression=compression, transport_params=transport_params
+            ) as fin:
+                assert b"".join(fin) == expected
 
     def test_readline(self):
         """Readline."""

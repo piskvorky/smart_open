@@ -30,7 +30,7 @@ urls = {Repository = "https://github.com/piskvorky/smart_open"}
 
 [project.optional-dependencies]
 all = ["smart_open[s3,gcs,azure,http,webhdfs,ssh,zst,lz4]"]
-azure = ["azure-storage-blob>=12.7.0", "azure-core"]
+azure = ["azure-storage-blob>=12.23.0", "azure-core"]
 gcs = ["google-cloud-storage>=2.6.0"]
 http = ["requests"]
 lz4 = ["lz4"]
