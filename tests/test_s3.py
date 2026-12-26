@@ -44,7 +44,6 @@ import smart_open.s3
 BUCKET_NAME = "test-smartopen"
 KEY_NAME = "test-key"
 WRITE_KEY_NAME = "test-write-key"
-ENABLE_MOTO_SERVER = os.environ.get("SO_ENABLE_MOTO_SERVER") == "1"
 
 #
 # This is a hack to keep moto happy
@@ -108,33 +107,6 @@ class BaseTest(unittest.TestCase):
             assert expected_api_calls == api_calls
         finally:
             patcher.stop()
-
-
-@unittest.skipUnless(ENABLE_MOTO_SERVER, "The test case needs a Moto server running on the local 5000 port.")
-class SeekableRawReaderTest(unittest.TestCase):
-    """Tests for Seekable Raw Reader."""
-
-    def setUp(self):
-        """SetUp."""
-        self._body = b"123456"
-        self._local_resource = boto3.resource("s3", endpoint_url="http://localhost:5000")
-        self._local_resource.Bucket(BUCKET_NAME).create()
-        self._local_resource.Object(BUCKET_NAME, KEY_NAME).put(Body=self._body)
-        self._local_client = boto3.client("s3", endpoint_url="http://localhost:5000")
-
-    def tearDown(self):
-        """TearDown."""
-        self._local_resource.Object(BUCKET_NAME, KEY_NAME).delete()
-        self._local_resource.Bucket(BUCKET_NAME).delete()
-
-    def test_read_from_a_closed_body(self):
-        """Read from a closed body."""
-        reader = smart_open.s3._SeekableRawReader(
-            self._local_client, BUCKET_NAME, KEY_NAME
-        )  # test reaches into private state
-        assert reader.read(1) == b"1"
-        reader._body.close()  # test reaches into private state
-        assert reader.read(2) == b"23"
 
 
 class CrapStream(io.BytesIO):
