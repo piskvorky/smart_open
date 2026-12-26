@@ -444,19 +444,6 @@ class ReaderTest(BaseTest):
 
         assert data == b""
 
-    def test_to_boto3(self):
-        """To boto3."""
-        # set defer_seek to verify that to_boto3() doesn't trigger an unnecessary API call
-        with (
-            self.assertApiCalls(),
-            smart_open.s3.Reader(BUCKET_NAME, KEY_NAME, defer_seek=True) as fin,
-            pytest.warns(DeprecationWarning, match="to_boto3"),
-        ):
-            returned_obj = fin.to_boto3(_resource("s3"))
-
-        boto3_body = returned_obj.get()["Body"].read()
-        assert self.body == boto3_body
-
     def test_binary_iterator(self):
         """Binary iterator."""
         expected = "выйду ночью в поле с конём".encode().split(b" ")  # noqa: RUF001  # fixture deliberately uses Cyrillic characters
@@ -779,18 +766,6 @@ class MultipartWriterTest(unittest.TestCase):
         fout.write(text)
         fout.flush()
         fout.close()
-
-    def test_to_boto3(self):
-        """To boto3."""
-        contents = b"the spice melange\n"
-
-        with smart_open.s3.open(BUCKET_NAME, KEY_NAME, "wb") as fout:
-            fout.write(contents)
-            with pytest.warns(DeprecationWarning, match="to_boto3"):
-                returned_obj = fout.to_boto3(_resource("s3"))
-
-        boto3_body = returned_obj.get()["Body"].read()
-        assert contents == boto3_body
 
     def test_writebuffer(self):
         """Does the MultipartWriter support writing to a custom buffer?"""

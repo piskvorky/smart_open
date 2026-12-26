@@ -16,7 +16,6 @@ import itertools
 import logging
 import re
 import time
-import warnings
 from collections.abc import Callable, Iterator
 from math import inf
 from typing import (
@@ -98,11 +97,6 @@ _ERROR_CLASSES = {
 # The leading group preserves whether it was the first (``?``) or a later (``&``)
 # query parameter so that we can rebuild the remaining query correctly.
 _VERSION_ID_RE = re.compile(r"(?P<sep>[?&])versionId=(?P<value>[^&]*)")
-
-_TO_BOTO3_DEPRECATED = (
-    "to_boto3() will be removed in smart_open 11: use resource.Object(bucket, key), "
-    "or resource.ObjectVersion(bucket, key, version_id) for a specific version"
-)
 
 
 class _S3Uri(TypedDict):
@@ -938,29 +932,6 @@ class Reader(io.BufferedIOBase):
         self._checkClosed()
         return self._current_pos
 
-    def terminate(self) -> None:
-        """Do nothing."""
-
-    def to_boto3(self, resource: Any) -> Any:
-        """Create an **independent** `boto3.s3.Object` instance.
-
-        The returned object points to the same S3 object as this instance.
-        Changes to the returned object will not affect the current instance.
-        Deprecated: call ``resource.Object(bucket, key)`` yourself.
-
-        Args:
-            resource: A ``boto3.resource`` instance.
-
-        Returns:
-            A ``boto3.s3.Object`` (or ``ObjectVersion`` when ``version_id`` is set).
-        """
-        warnings.warn(_TO_BOTO3_DEPRECATED, DeprecationWarning, stacklevel=2)
-        assert resource, "resource must be a boto3.resource instance"  # noqa: S101  # internal precondition; misuse should crash loudly
-        obj = resource.Object(self._bucket, self._key)
-        if self._version_id is not None:
-            return obj.Version(self._version_id)
-        return obj
-
     #
     # Internal methods.
     #
@@ -1162,23 +1133,6 @@ class MultipartWriter(io.BufferedIOBase):
             UploadId=upload_id,
         )
         logger.debug("%s: terminated multipart upload", self)
-
-    def to_boto3(self, resource: Any) -> Any:
-        """Create an **independent** `boto3.s3.Object` instance.
-
-        The returned object points to the same S3 object as this instance.
-        Changes to the returned object will not affect the current instance.
-        Deprecated: call ``resource.Object(bucket, key)`` yourself.
-
-        Args:
-            resource: A ``boto3.resource`` instance.
-
-        Returns:
-            A ``boto3.s3.Object`` for the same bucket and key.
-        """
-        warnings.warn(_TO_BOTO3_DEPRECATED, DeprecationWarning, stacklevel=2)
-        assert resource, "resource must be a boto3.resource instance"  # noqa: S101  # internal precondition; misuse should crash loudly
-        return resource.Object(self._bucket, self._key)
 
     #
     # Internal methods.

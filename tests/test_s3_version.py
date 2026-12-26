@@ -112,19 +112,6 @@ class TestVersionId(unittest.TestCase):
             actual = fin.read()
         assert actual == self.test_ver1
 
-    def test_version_to_boto3(self):
-        """Passing in the oldest version gives the oldest content?"""
-        self.versions = get_versions(BUCKET_NAME, self.key)
-        params = {"version_id": self.versions[0]}
-        with (
-            open(self.url, mode="rb", transport_params=params) as fin,
-            pytest.warns(DeprecationWarning, match="to_boto3"),
-        ):
-            returned_obj = fin.to_boto3(_resource("s3"))
-
-        boto3_body = returned_obj.get()["Body"].read()
-        assert boto3_body == self.test_ver1
-
     def test_version_id_in_url(self):
         """Does ``?versionId=...`` in the URL pin the read to that version?"""
         url = f"{self.url}?versionId={self.versions[0]}"

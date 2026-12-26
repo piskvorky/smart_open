@@ -177,17 +177,6 @@ class ReaderTest(unittest.TestCase):
 
         assert data == b""
 
-    def test_to_boto3(self):
-        """Reader.to_boto3 returns a boto3 Object that reads identical bytes."""
-        key_name = "multiline.txt"
-        expected = CONTENTS[key_name]
-
-        with smart_open.s3.Reader(BUCKET_NAME, key_name) as fin:
-            returned_obj = fin.to_boto3(boto3.resource("s3"))
-
-        boto3_body = returned_obj.get()["Body"].read()
-        assert expected == boto3_body
-
 
 def read_key(key):
     """Read ``key`` from the test bucket via boto3 and return its bytes."""
