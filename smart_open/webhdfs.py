@@ -121,7 +121,7 @@ def _convert_to_http_uri(webhdfs_url: str) -> str:
     """
     split_uri = urllib.parse.urlsplit(webhdfs_url, allow_fragments=False)
     netloc = split_uri.netloc.rpartition("@")[2]
-    query = split_uri.query.replace("#", "%23")
+    query = split_uri.query
     if split_uri.username:
         for key, _ in urllib.parse.parse_qsl(query, keep_blank_values=True):
             if key.lower() == "user.name":
@@ -133,8 +133,8 @@ def _convert_to_http_uri(webhdfs_url: str) -> str:
             + urllib.parse.quote(urllib.parse.unquote(split_uri.username))
         )
 
-    path = "/webhdfs/v1" + split_uri.path.replace("#", "%23")
-    return urllib.parse.urlunsplit(("http", netloc, path, query, ""))
+    http_uri = urllib.parse.urlunsplit(("http", netloc, "/webhdfs/v1" + split_uri.path, query, ""))
+    return http_uri.replace("#", "%23")  # WebHDFS URIs have no fragment
 
 
 #
