@@ -15,6 +15,7 @@ import locale
 import logging
 import pathlib
 import urllib.parse
+import warnings
 from typing import IO, TYPE_CHECKING, Any, BinaryIO, Literal, TextIO, cast, overload
 
 import smart_open.compression as so_compression
@@ -132,7 +133,7 @@ def open(
 ) -> IO[Any]: ...
 
 
-def open(  # noqa: C901, PLR0913  # legacy public API; refactor in a dedicated PR
+def open(  # noqa: C901, PLR0912, PLR0913  # legacy public API; refactor in a dedicated PR
     uri: Uri,
     mode: str = "r",
     buffering: int = -1,
@@ -217,6 +218,14 @@ def open(  # noqa: C901, PLR0913  # legacy public API; refactor in a dedicated P
 
     if isinstance(uri, pathlib.Path):
         uri = str(uri)
+
+    # In v12, raise ValueError here, and drop the fallbacks from binary to text mode below
+    if "b" in mode and any(arg is not None for arg in (encoding, errors, newline)):
+        msg = (
+            f"mode {mode!r} with an encoding, errors or newline argument will raise ValueError in smart_open 12, "
+            "like the built-in open: drop the 'b' to open as text, or drop the argument to open as bytes"
+        )
+        warnings.warn(msg, DeprecationWarning, stacklevel=2)
 
     fobj = _shortcut_open(
         uri,

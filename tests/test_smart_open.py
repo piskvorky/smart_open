@@ -1441,8 +1441,8 @@ class SmartOpenTest(unittest.TestCase):
     def test_newline(self):
         """Newline."""
         with mock.patch(_BUILTIN_OPEN, mock.Mock(return_value=self.bytesio)) as mock_open:
-            smart_open.open("/some/file.txt", "wb+", newline="\n")
-            mock_open.assert_called_with("/some/file.txt", "wb+", buffering=-1, newline="\n")
+            smart_open.open("/some/file.txt", "w+", newline="\n")
+            mock_open.assert_called_with("/some/file.txt", "w+", buffering=-1, newline="\n")
 
     def test_newline_csv(self):
         """Newline csv."""
@@ -2288,6 +2288,24 @@ def test_to_boto3(key):
             obj = fobj.to_boto3(resource)
         assert (obj.bucket_name, obj.key) == ("mybucket", key)
         assert [warning.filename for warning in caught] == [__file__]
+
+
+@pytest.mark.parametrize("name", ["file.txt", "file.txt.gz"])
+@pytest.mark.parametrize(
+    ("argument", "expected"), [({"encoding": "utf-8"}, "text"), ({"errors": "ignore"}, b"text")]
+)
+def test_text_argument_in_binary_mode_warns(tmp_path, name, argument, expected):
+    """Warn on the line of the caller, also through a patched pathlib, and open the file as before."""
+    path = tmp_path / name
+    with smart_open.open(path, "w") as fout:
+        fout.write("text")
+    with smart_open.smart_open_lib.patch_pathlib():
+        for opener in (functools.partial(smart_open.open, path), path.open):
+            with pytest.warns(DeprecationWarning, match="'rb'") as caught:
+                fin = opener("rb", **argument)
+            with fin:
+                assert fin.read() == expected
+            assert [warning.filename for warning in caught] == [__file__]
 
 
 @pytest.mark.parametrize(
