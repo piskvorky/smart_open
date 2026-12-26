@@ -11,7 +11,6 @@ classifiers = [
   "Operating System :: OS Independent",
   "Programming Language :: Python",
   "Programming Language :: Python :: 3",
-  "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
@@ -26,16 +25,16 @@ dynamic = ["version"]
 license = "MIT"
 name = "smart_open"
 readme = "README.md"
-requires-python = ">=3.10,<4.0" # sync with classifiers above
+requires-python = ">=3.11,<4.0" # sync with classifiers above
 urls = {Repository = "https://github.com/piskvorky/smart_open"}
 
 [project.optional-dependencies]
 all = ["smart_open[s3,gcs,azure,http,webhdfs,ssh,zst,lz4]"]
-azure = ["azure-storage-blob>=12.23.0", "azure-common", "azure-core"]
+azure = ["azure-storage-blob>=12.23.0", "azure-core"]
 gcs = ["google-cloud-storage>=2.6.0"]
 http = ["requests"]
 lz4 = ["lz4"]
-s3 = ["boto3>=1.9.17"]
+s3 = ["boto3>=1.24.84"]
 ssh = ["paramiko>=3.2"]
 dev = [
   "smart_open[all]",
@@ -49,7 +48,7 @@ dev = [
   "pytest-xdist[psutil]",
   "numpy",
   # type-checking only: boto3 ships no inline types, and we use typing_extensions
-  # (Buffer/Self) under TYPE_CHECKING; needed so `ty`/pyright resolve them
+  # (Buffer) under TYPE_CHECKING; needed so `ty`/pyright resolve them
   "boto3-stubs[s3]",
   "typing_extensions"
 ]

@@ -127,7 +127,7 @@ class Retry:
         for attempt in range(self.attempts):
             try:
                 return fn()
-            except tuple(self.exceptions) as err:  # noqa: PERF203  # retry semantics require per-attempt try/except
+            except tuple(self.exceptions) as err:  # retry semantics require per-attempt try/except
                 logger.critical(
                     "Caught non-fatal %s, retrying %d more times",
                     err,

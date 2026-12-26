@@ -30,8 +30,7 @@ from smart_open import doctools, transport
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-    from typing_extensions import Self
+    from typing import Self
 
     from smart_open._typing import CompressionKwargs, TransportParams, Uri
 
