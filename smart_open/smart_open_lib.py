@@ -50,7 +50,10 @@ def _sniff_scheme(uri_as_string: str) -> str:
     if os.name == "nt" and "://" not in uri_as_string:
         uri_as_string = "file://" + uri_as_string
 
-    return urllib.parse.urlsplit(uri_as_string).scheme
+    #
+    # Leave out the host: urlsplit rejects file names such as "file://a[1].txt"
+    #
+    return urllib.parse.urlsplit(uri_as_string.partition("//")[0]).scheme
 
 
 def parse_uri(uri_as_string: str) -> tuple[Any, ...]:
