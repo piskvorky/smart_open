@@ -994,6 +994,51 @@ def test_multipart_writer_failed_terminate_never_completes():
         smart_open.s3.open(BUCKET_NAME, WRITE_KEY_NAME, "rb")
 
 
+@pytest.mark.parametrize(
+    ("request_name", "method", "args"),
+    [
+        ("upload_part", "write", [b"x" * smart_open.s3.MIN_PART_SIZE]),
+        ("upload_part", "close", []),
+        ("complete_multipart_upload", "close", []),
+    ],
+)
+@mock_s3
+def test_multipart_writer_failed_request_never_completes(request_name, method, args):
+    """Abort the upload when a part or the completion fails, so that nothing is stored after the error."""
+    _resource("s3").create_bucket(Bucket=BUCKET_NAME).wait_until_exists()
+    fout = smart_open.s3.MultipartWriter(BUCKET_NAME, WRITE_KEY_NAME, part_size=smart_open.s3.MIN_PART_SIZE)
+    fout.write(b"x" * (smart_open.s3.MIN_PART_SIZE + 1))  # uploads one part and buffers one byte
+    client = fout._client  # test reaches into private state
+    timeout = botocore.exceptions.ReadTimeoutError(endpoint_url="https://s3")
+    with (
+        mock.patch.object(client, request_name, side_effect=timeout),
+        pytest.raises(botocore.exceptions.ReadTimeoutError),
+    ):
+        getattr(fout, method)(*args)
+
+    fout.close()  # what io.IOBase.__del__ does when the writer is garbage collected
+    assert "Uploads" not in client.list_multipart_uploads(Bucket=BUCKET_NAME)
+    with pytest.raises(FileNotFoundError):
+        smart_open.s3.open(BUCKET_NAME, WRITE_KEY_NAME, "rb")
+
+
+@mock_s3
+def test_multipart_writer_failed_abort_keeps_first_error():
+    """Raise the error that made the upload fail, not the error of the abort that follows it."""
+    _resource("s3").create_bucket(Bucket=BUCKET_NAME).wait_until_exists()
+    timeout = botocore.exceptions.ReadTimeoutError(endpoint_url="https://s3")
+    refused = botocore.exceptions.EndpointConnectionError(endpoint_url="https://s3")
+    fout = smart_open.open(f"s3://{BUCKET_NAME}/{WRITE_KEY_NAME}", "wb")
+    client = fout._client  # test reaches into private state
+    with (
+        mock.patch.object(client, "upload_part", side_effect=timeout),
+        mock.patch.object(client, "abort_multipart_upload", side_effect=refused),
+        pytest.raises(botocore.exceptions.ReadTimeoutError),
+        fout,
+    ):
+        fout.write(b"data")
+
+
 @mock_s3
 def test_multipart_writer_retry_sends_whole_part():
     """Send the part from its start again when the first attempt already read the buffer."""
