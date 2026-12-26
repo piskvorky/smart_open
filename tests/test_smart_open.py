@@ -14,6 +14,7 @@ import hashlib
 import io
 import logging
 import os
+import pathlib
 import tempfile
 import unittest
 from unittest import mock
@@ -2323,6 +2324,33 @@ def test_credentials_stay_out_of_debug_log(uri, transport, transport_params, sec
     mock_transport.assert_called_once()
     for secret in secrets:
         assert secret not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("uri", "expected"),
+    [
+        ("results:v2.csv", ""),
+        ("C:\\data[1].txt", ""),
+        ("hdfs:/path", "hdfs"),
+        ("nodeps:path", "nodeps"),
+    ],
+)
+def test_sniff_scheme_without_slashes(monkeypatch, uri, expected):
+    """On every platform, the text before a colon is a scheme only if smart_open knows it."""
+    monkeypatch.setitem(smart_open.transport._ERRORS, "nodeps", "nodeps")
+    assert smart_open_lib._sniff_scheme(uri) == expected
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows does not allow a colon in a file name")
+@pytest.mark.parametrize("path_type", [str, pathlib.Path])
+def test_open_relative_file_name_with_colon(tmp_path, monkeypatch, path_type):
+    """Like the built-in open, write and read a relative file name that contains a colon."""
+    monkeypatch.chdir(tmp_path)
+    with smart_open.open(path_type("results:v2.csv"), "w") as fout:
+        fout.write(SAMPLE_TEXT)
+    assert (tmp_path / "results:v2.csv").read_text() == SAMPLE_TEXT
+    with smart_open.open(path_type("results:v2.csv")) as fin:
+        assert fin.read() == SAMPLE_TEXT
 
 
 if __name__ == "__main__":
