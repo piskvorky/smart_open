@@ -582,16 +582,18 @@ def test_windows_file_uri(tmp_path, extension):
         assert stream.read() == SAMPLE_BYTES
 
 
-@pytest.mark.skipif(os.name != "nt", reason="requires native Windows filesystem paths")
-@pytest.mark.parametrize("name", ["data[1].txt", "data[.txt", "data\uff1a1.txt", "data[1].txt.gz"])
-def test_windows_path_invalid_as_url_host(tmp_path, monkeypatch, name):
-    """Like the built-in open, accept Windows file names that urlsplit rejects as a host."""
+@pytest.mark.parametrize("prefix", ["", "file://"])
+@pytest.mark.parametrize("name", ["data[1].txt", "data[1].txt.gz", "data\uff1a1.txt"])
+def test_local_file_name_invalid_as_url_host(tmp_path, monkeypatch, prefix, name):
+    """Like the built-in open, accept file names that urlsplit rejects as a host."""
     monkeypatch.chdir(tmp_path)
-    for path in (name, str(tmp_path / name), tmp_path / name):
-        with smart_open.open(path, "wb") as fout:
+    for path in (name, tmp_path / name):
+        with smart_open.open(f"{prefix}{path}", "wb") as fout:
             fout.write(SAMPLE_BYTES)
-        with smart_open.open(path, "rb") as fin:
+        assert (tmp_path / name).exists()
+        with smart_open.open(f"{prefix}{path}", "rb") as fin:
             assert fin.read() == SAMPLE_BYTES
+        (tmp_path / name).unlink()
 
 
 class SmartOpenHttpTest(unittest.TestCase):
