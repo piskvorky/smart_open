@@ -76,7 +76,7 @@ def open_uri(
 
 
 def open(
-    http_uri: str, mode: str, min_part_size: int = MIN_PART_SIZE
+    http_uri: str, mode: str, min_part_size: int = MIN_PART_SIZE, timeout: float | None = None
 ) -> BufferedInputBase | BufferedOutputBase:
     """Open a WebHDFS URI for reading or writing.
 
@@ -84,6 +84,7 @@ def open(
         http_uri: webhdfs url converted to http REST url.
         mode: The mode for opening the object. Must be either "rb" or "wb".
         min_part_size: For writing only.
+        timeout: Request timeout in seconds. When writing, each part has to be sent within it.
 
     Returns:
         A file-like object for reading from or writing to the WebHDFS file.
@@ -96,9 +97,9 @@ def open(
 
     fobj: BufferedInputBase | BufferedOutputBase
     if mode == constants.READ_BINARY:
-        fobj = BufferedInputBase(http_uri)
+        fobj = BufferedInputBase(http_uri, timeout=timeout)
     elif mode == constants.WRITE_BINARY:
-        fobj = BufferedOutputBase(http_uri, min_part_size=min_part_size)
+        fobj = BufferedOutputBase(http_uri, min_part_size=min_part_size, timeout=timeout)
     else:
         msg = f"webhdfs support for mode {mode!r} not implemented"
         raise NotImplementedError(msg)
@@ -119,7 +120,7 @@ def _convert_to_http_uri(webhdfs_url: str) -> str:
     Raises:
         ValueError: If the URI has both a username and a ``user.name`` query parameter.
     """
-    split_uri = urllib.parse.urlsplit(webhdfs_url)
+    split_uri = urllib.parse.urlsplit(webhdfs_url, allow_fragments=False)
     netloc = split_uri.netloc.rpartition("@")[2]
     query = split_uri.query
     if split_uri.username:
@@ -133,7 +134,8 @@ def _convert_to_http_uri(webhdfs_url: str) -> str:
             + urllib.parse.quote(urllib.parse.unquote(split_uri.username))
         )
 
-    return urllib.parse.urlunsplit(("http", netloc, "/webhdfs/v1" + split_uri.path, query, ""))
+    http_uri = urllib.parse.urlunsplit(("http", netloc, "/webhdfs/v1" + split_uri.path, query, ""))
+    return http_uri.replace("#", "%23")  # WebHDFS URIs have no fragment
 
 
 #
@@ -150,16 +152,17 @@ class BufferedInputBase(io.BufferedIOBase):
     name: str
     _reader: io.BufferedReader | None = None  # so `closed` works if __init__ fails and __del__ runs
 
-    def __init__(self, uri: str) -> None:
+    def __init__(self, uri: str, timeout: float | None = None) -> None:
         _validate_http_uri(uri)
         self._uri = uri
 
         payload = {"op": "OPEN", "offset": 0}
-        self._response = requests.get(  # noqa: S113  # WebHDFS server-side timeouts apply
+        self._response = requests.get(
             self._uri,
             params=payload,
             headers={"Accept-Encoding": "identity"},  # the file as stored, as in smart_open.http
             stream=True,
+            timeout=timeout,
         )
         if self._response.status_code != httplib.OK:
             raise WebHdfsException.from_response(self._response)
@@ -190,10 +193,6 @@ class BufferedInputBase(io.BufferedIOBase):
     #
     # io.BufferedIOBase methods.
     #
-    def detach(self) -> io.RawIOBase:
-        """Unsupported."""
-        raise io.UnsupportedOperation
-
     def read(self, size: int | None = None) -> bytes:
         """Read up to `size` bytes (or all remaining bytes if `size` is None)."""
         return self._open_reader().read(size)
@@ -223,6 +222,7 @@ class BufferedOutputBase(io.BufferedIOBase):
         uri: The HTTP WebHDFS REST URL to write to.
         min_part_size: The minimum part size for multipart uploads.
             For writing only.
+        timeout: Request timeout in seconds. Each part has to be sent within it.
 
     Raises:
         WebHdfsException: If the WebHDFS server returns an unexpected status
@@ -231,20 +231,23 @@ class BufferedOutputBase(io.BufferedIOBase):
 
     name: str
 
-    def __init__(self, uri: str, min_part_size: int = MIN_PART_SIZE) -> None:
+    def __init__(self, uri: str, min_part_size: int = MIN_PART_SIZE, timeout: float | None = None) -> None:
+        self.lines: list[bytes] = []  # first, so `close` works if __init__ fails and __del__ runs
         _validate_http_uri(uri)
         self._uri = uri
         self.min_part_size = min_part_size
+        self.timeout = timeout
         # creating empty file first
         payload = {"op": "CREATE", "overwrite": True}
-        init_response = requests.put(self._uri, params=payload, allow_redirects=False)  # noqa: S113  # WebHDFS server-side timeouts apply
+        init_response = requests.put(self._uri, params=payload, allow_redirects=False, timeout=timeout)
         if not init_response.status_code == httplib.TEMPORARY_REDIRECT:
             raise WebHdfsException.from_response(init_response)
         uri = init_response.headers["location"]
-        response = requests.put(uri, data="", headers={"content-type": "application/octet-stream"})  # noqa: S113  # WebHDFS server-side timeouts apply
+        response = requests.put(
+            uri, data="", headers={"content-type": "application/octet-stream"}, timeout=timeout
+        )
         if not response.status_code == httplib.CREATED:
             raise WebHdfsException.from_response(response)
-        self.lines: list[bytes] = []
         self.parts = 0
         self.chunk_bytes = 0
         self.total_size = 0
@@ -259,18 +262,15 @@ class BufferedOutputBase(io.BufferedIOBase):
     #
     # io.BufferedIOBase methods.
     #
-    def detach(self) -> io.RawIOBase:
-        """Unsupported."""
-        msg = "detach() not supported"
-        raise io.UnsupportedOperation(msg)
-
     def _upload(self, data: bytes) -> None:
         payload = {"op": "APPEND"}
-        init_response = requests.post(self._uri, params=payload, allow_redirects=False)  # noqa: S113  # WebHDFS server-side timeouts apply
+        init_response = requests.post(self._uri, params=payload, allow_redirects=False, timeout=self.timeout)
         if not init_response.status_code == httplib.TEMPORARY_REDIRECT:
             raise WebHdfsException.from_response(init_response)
         uri = init_response.headers["location"]
-        response = requests.post(uri, data=data, headers={"content-type": "application/octet-stream"})  # noqa: S113  # WebHDFS server-side timeouts apply
+        response = requests.post(
+            uri, data=data, headers={"content-type": "application/octet-stream"}, timeout=self.timeout
+        )
         if not response.status_code == httplib.OK:
             raise WebHdfsException.from_response(response)
 
@@ -304,17 +304,19 @@ class BufferedOutputBase(io.BufferedIOBase):
         """Flush any remaining buffered bytes to WebHDFS and close the stream."""
         if self.closed:
             return
-        buff = b"".join(self.lines)
-        if buff:
-            logger.info(
-                "uploading last part #%i, %i bytes (total %.3fGiB)",
-                self.parts,
-                len(buff),
-                self.total_size / 1024.0**3,
-            )
-            self._upload(buff)
-            logger.debug("upload of last part #%i finished", self.parts)
-        super().close()
+        try:
+            buff = b"".join(self.lines)
+            if buff:
+                logger.info(
+                    "uploading last part #%i, %i bytes (total %.3fGiB)",
+                    self.parts,
+                    len(buff),
+                    self.total_size / 1024.0**3,
+                )
+                self._upload(buff)
+                logger.debug("upload of last part #%i finished", self.parts)
+        finally:
+            super().close()
 
 
 class WebHdfsException(Exception):  # noqa: N818  # public name

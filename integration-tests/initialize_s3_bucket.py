@@ -10,28 +10,16 @@ Once the bucket is initialized, the tests in test_s3_ported.py should pass.
 """
 
 import gzip
-import io
 import sys
 
 import boto3
-
-
-def gzip_compress(data):
-    """Return ``data`` gzip-compressed as bytes."""
-    #
-    # gzip.compress does not exist under Py2
-    #
-    buf = io.BytesIO()
-    with gzip.GzipFile(fileobj=buf, mode="wb") as fout:
-        fout.write(data)
-    return buf.getvalue()
 
 
 def _build_contents():
     hello_bytes = "hello wořld\nhow are you?".encode()
     yield "hello.txt", hello_bytes
     yield "multiline.txt", b"englishman\nin\nnew\nyork\n"
-    yield "hello.txt.gz", gzip_compress(hello_bytes)
+    yield "hello.txt.gz", gzip.compress(hello_bytes)
 
     for i in range(100):
         key = f"iter_bucket/{i:02d}.txt"

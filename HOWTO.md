@@ -102,26 +102,23 @@ For example:
 - Apply an ACL to the object
 - and anything else specified in the [boto3 S3 Object API](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3.html#object).
 
-To enable such use cases, the file-like objects returned by `smart_open` have a special `to_boto3` method.
-This returns a `boto3.s3.Object` that you can work with directly.
+To enable such use cases, create a `boto3.s3.Object` for the same bucket and key.
 For example, let's get the content type of a publicly available file:
 
 ```python
 >>> import boto3
->>> from smart_open import open
+>>> from smart_open import parse_uri
 >>> resource = boto3.resource('s3')  # Pass additional resource parameters here
->>> with open('s3://commoncrawl/robots.txt') as fin:
-...    print(fin.readline().rstrip())
-...    boto3_s3_object = fin.to_boto3(resource)
-...    print(repr(boto3_s3_object))
-...    print(boto3_s3_object.content_type)  # Using the boto3 API here
-# this disallow is for crawlers. of course you are welcome to download our data via https.
+>>> uri = parse_uri('s3://commoncrawl/robots.txt')
+>>> boto3_s3_object = resource.Object(uri.bucket_id, uri.key_id)
+>>> print(repr(boto3_s3_object))
 s3.Object(bucket_name='commoncrawl', key='robots.txt')
+>>> print(boto3_s3_object.content_type)  # Using the boto3 API here
 text/plain
 
 ```
 
-This works only when reading and writing via S3.
+For a specific version of the object, use `resource.ObjectVersion(bucket, key, version_id)`.
 
 ## How to Access a Specific Version of an S3 Object
 
@@ -150,40 +147,6 @@ N0GJcE3TQCKtkaS.gF.MUBZS85Gs3hzn 'first version\n'
 ```
 
 This works only when reading via S3.
-
-## How to Access the Underlying boto3 Object
-
-At some stage in your workflow, you may opt to work with `boto3` directly.
-You can do this by calling to the `to_boto3()` method.
-You can then interact with the object using the `boto3` API:
-
-
-```python
->>> import boto3
->>> from smart_open import open
->>> resource = boto3.resource('s3')  # Pass additional resource parameters here
->>> with open('s3://commoncrawl/robots.txt') as fin:
-...     boto3_object = fin.to_boto3(resource)
-...     print(boto3_object)
-...     print(boto3_object.get()['LastModified'])
-s3.Object(bucket_name='commoncrawl', key='robots.txt')
-2016-05-21 18:17:43+00:00
-
-```
-
-This works only when reading and writing via S3.
-
-For versioned objects, the returned object will be slightly different:
-
-```python
->>> from smart_open import open
->>> resource = boto3.resource('s3')
->>> params = {'version_id': 'KiQpZPsKI5Dm2oJZy_RzskTOtl2snjBg'}
->>> with open('s3://smart-open-versioned/demo.txt', transport_params=params) as fin:
-...     print(fin.to_boto3(resource))
-s3.ObjectVersion(bucket_name='smart-open-versioned', object_key='demo.txt', id='KiQpZPsKI5Dm2oJZy_RzskTOtl2snjBg')
-
-```
 
 ## How to Read from S3 Efficiently
 

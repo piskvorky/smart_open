@@ -39,7 +39,7 @@ s3 = ["boto3>=1.9.17"]
 ssh = ["paramiko>=3.2"]
 dev = [
   "smart_open[all]",
-  "moto[server]",
+  "moto[s3]",
   "responses",
   "pre-commit",
   "pytest<9.2",  # https://github.com/ionelmc/pytest-benchmark/issues/321
@@ -47,8 +47,6 @@ dev = [
   "pytest_benchmark",
   "pytest-timeout",
   "pytest-xdist[psutil]",
-  "awscli",
-  "pyopenssl",
   "numpy",
   # type-checking only: boto3 ships no inline types, and we use typing_extensions
   # (Buffer/Self) under TYPE_CHECKING; needed so `ty`/pyright resolve them

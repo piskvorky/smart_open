@@ -23,7 +23,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-WORKAROUND_SCHEMES = ["s3", "s3n", "s3a", "gcs", "gs", "azure", "hdfs", "viewfs"]
 QUESTION_MARK_PLACEHOLDER = "///smart_open.utils.QUESTION_MARK_PLACEHOLDER///"
 
 
@@ -124,6 +123,7 @@ def safe_urlsplit(url: str) -> urllib.parse.SplitResult:
     querystring, and the standard library's urlparse function handles the
     querystring separately.  Unfortunately, question marks can also appear
     _inside_ the actual URL for some schemas like S3, GS.
+    Use this for every scheme without a querystring, so not for HTTP and WebHDFS.
 
     Replaces question marks with a special placeholder substring prior to
     splitting.  This work-around behavior is disabled in the unlikely event the
@@ -140,7 +140,7 @@ def safe_urlsplit(url: str) -> urllib.parse.SplitResult:
     sr = urllib.parse.urlsplit(url, allow_fragments=False)
 
     placeholder = None
-    if sr.scheme in WORKAROUND_SCHEMES and "?" in url and QUESTION_MARK_PLACEHOLDER not in url:
+    if "?" in url and QUESTION_MARK_PLACEHOLDER not in url:
         #
         # This is safe because people will _almost never_ use the below
         # substring in a URL.  If they do, then they're asking for trouble,

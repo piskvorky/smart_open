@@ -2,7 +2,6 @@
 
 [![License](https://img.shields.io/pypi/l/smart_open.svg)](https://github.com/piskvorky/smart_open/blob/master/LICENSE)
 [![CI](https://github.com/piskvorky/smart_open/actions/workflows/python-package.yml/badge.svg?branch=develop&event=push)](https://github.com/piskvorky/smart_open/actions/workflows/python-package.yml)
-[![Coveralls](https://coveralls.io/repos/github/RaRe-Technologies/smart_open/badge.svg?branch=develop)](https://coveralls.io/github/RaRe-Technologies/smart_open?branch=HEAD)
 [![Version](https://img.shields.io/pypi/v/smart-open.svg?logo=pypi&logoColor=white)](https://pypi.org/project/smart-open/)
 [![Python](https://img.shields.io/pypi/pyversions/smart-open.svg?logo=python&logoColor=white)](https://pypi.org/project/smart-open/)
 [![Downloads](https://pepy.tech/badge/smart-open/month)](https://pypistats.org/packages/smart-open)

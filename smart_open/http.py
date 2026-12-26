@@ -25,8 +25,6 @@ import smart_open.utils
 from smart_open import bytebuffer, constants
 
 if TYPE_CHECKING:
-    from _typeshed import WriteableBuffer
-
     from smart_open._typing import TransportParams
 
 DEFAULT_BUFFER_SIZE = 128 * 1024
@@ -263,10 +261,6 @@ class BufferedInputBase(io.BufferedIOBase):
     #
     # io.BufferedIOBase methods.
     #
-    def detach(self) -> io.RawIOBase:
-        """Unsupported."""
-        raise io.UnsupportedOperation
-
     def read(self, size: int | None = -1) -> bytes:
         """Mimic the read call to a filehandle object."""
         self._checkClosed()
@@ -311,15 +305,6 @@ class BufferedInputBase(io.BufferedIOBase):
         line = buf.readline(b"\n", size, self._fill)
         self._current_pos += len(line)
         return line
-
-    def readinto(self, b: WriteableBuffer) -> int:
-        """Read up to ``len(b)`` bytes into ``b``, and return the number of bytes read."""
-        mv = memoryview(b).cast("B")
-        data = self.read(len(mv))
-        if not data:
-            return 0
-        mv[: len(data)] = data
-        return len(data)
 
 
 class SeekableBufferedInputBase(BufferedInputBase):
@@ -440,10 +425,6 @@ class SeekableBufferedInputBase(BufferedInputBase):
     def seekable(self, *args: object, **kwargs: object) -> bool:
         """Return True if the server reports it accepts byte-range requests."""
         return self._seekable
-
-    def truncate(self, size: int | None = None) -> int:
-        """Unsupported."""
-        raise io.UnsupportedOperation
 
     def _range_response(self, start_pos: int) -> requests.Response | None:
         self._partial = None

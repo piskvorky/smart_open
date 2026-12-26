@@ -1,3 +1,23 @@
+# 10.1.0, 2026-12-26
+
+- [s3] Send the whole part again when an upload is retried (PR [#1041](https://github.com/piskvorky/smart_open/pull/1041), [@Bungic](https://github.com/Bungic))
+- [s3] Stop requesting an empty response body forever (PR [#1043](https://github.com/piskvorky/smart_open/pull/1043), [@mti4V2](https://github.com/mti4V2))
+- [s3] Keep upload options when nothing is written (PR [#1056](https://github.com/piskvorky/smart_open/pull/1056), [@sadiqkhzn](https://github.com/sadiqkhzn))
+- [ftp] Do not warn about supported transport_params (PR [#1052](https://github.com/piskvorky/smart_open/pull/1052), [@Kelpy2004](https://github.com/Kelpy2004))
+- [ftp,ssh] Keep question marks and hashes in file names when parsing URIs (PR [#1050](https://github.com/piskvorky/smart_open/pull/1050), [@M-Colley](https://github.com/M-Colley))
+- [ssh] Free the SFTP channel when a stream closes, and recover from a failed reconnect (PR [#1055](https://github.com/piskvorky/smart_open/pull/1055), [@cosmoh8sgrass](https://github.com/cosmoh8sgrass))
+- [local] Open file names with brackets on Windows and in file:// URIs (PR [#1051](https://github.com/piskvorky/smart_open/pull/1051), [@AdamT77](https://github.com/AdamT77))
+- [local] Open relative file names that contain a colon (PR [#1047](https://github.com/piskvorky/smart_open/pull/1047), [@M-Colley](https://github.com/M-Colley))
+- [webhdfs] Keep hashes in file names when converting URIs (PR [#1046](https://github.com/piskvorky/smart_open/pull/1046), [@M-Colley](https://github.com/M-Colley))
+- [webhdfs] Do not upload the last part twice when closing fails (PR [#1040](https://github.com/piskvorky/smart_open/pull/1040), [@pacocartones](https://github.com/pacocartones))
+- [webhdfs] Add a timeout transport parameter (PR [#1053](https://github.com/piskvorky/smart_open/pull/1053), [@namespaceMarcello](https://github.com/namespaceMarcello))
+- [s3] Never complete a multipart upload after one of its requests failed (PR [#1059](https://github.com/piskvorky/smart_open/pull/1059), [@ddelange](https://github.com/ddelange))
+- [webhdfs] Do not print an ignored AttributeError when opening for writing fails (PR [#1058](https://github.com/piskvorky/smart_open/pull/1058), [@ddelange](https://github.com/ddelange))
+- [s3] Deprecate to_boto3() (PR [#1064](https://github.com/piskvorky/smart_open/pull/1064), [@ddelange](https://github.com/ddelange))
+- Deprecate encoding, errors and newline in binary mode (PR [#1065](https://github.com/piskvorky/smart_open/pull/1065), [@ddelange](https://github.com/ddelange))
+- Remove stream methods that repeat the io.BufferedIOBase defaults (PR [#1062](https://github.com/piskvorky/smart_open/pull/1062), [@ddelange](https://github.com/ddelange))
+- Remove dead scripts, tests that never run and unused dev dependencies (PR [#1063](https://github.com/piskvorky/smart_open/pull/1063), [@ddelange](https://github.com/ddelange))
+
 # 10.0.6, 2026-12-22
 
 - [local] Honor buffering for uncompressed pathlib.Path files (PR [#1037](https://github.com/piskvorky/smart_open/pull/1037), [@kevincommits](https://github.com/kevincommits))
