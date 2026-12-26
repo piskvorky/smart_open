@@ -139,9 +139,13 @@ FUNCTIONS
                 The port to connect to.
             secure_connection:
                 True for FTPS, False for FTP.
-            transport_params:
-                Additional parameters for the FTP connection.
-                Currently supported parameters: timeout, source_address, encoding.
+            timeout:
+                The timeout in seconds for each socket operation.
+                None waits forever. Defaults to `socket.getdefaulttimeout()`.
+            source_address:
+                The local (host, port) to connect from.
+            encoding:
+                The encoding of file names. Defaults to "utf-8".
 
             gcs/gs (smart_open/gcs.py)
             ~~~~~~~~~~~~~~~~~~~~~~~~~~
