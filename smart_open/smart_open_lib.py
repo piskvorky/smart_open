@@ -175,9 +175,8 @@ def open(  # noqa: C901, PLR0913  # legacy public API; refactor in a dedicated P
     Raises:
         TypeError: If ``mode`` is not a string or if the URI type is not
             recognized.
-        ValueError: If ``compression`` is not a supported value.
-        NotImplementedError: If ``mode`` cannot be parsed into a valid binary
-            mode.
+        ValueError: If ``mode`` or ``compression`` is not a valid value.
+        NotImplementedError: If the transport does not support ``mode``.
 
     Note:
         smart_open has several implementations for its transport layer
@@ -256,10 +255,10 @@ def open(  # noqa: C901, PLR0913  # legacy public API; refactor in a dedicated P
     #                          binary             decompressed       decode
     #
 
-    try:
-        binary_mode = _get_binary_mode(mode)
-    except ValueError as ve:
-        raise NotImplementedError(ve.args[0]) from ve
+    binary_mode = _get_binary_mode(mode)
+    if "x" in mode:
+        msg = "mode 'x' is only supported for uncompressed local files"
+        raise NotImplementedError(msg)
 
     binary = _open_binary_stream(uri, binary_mode, transport_params)
     name = getattr(binary, "name", None)
@@ -307,7 +306,7 @@ def _get_binary_mode(mode_str: str) -> str:  # noqa: C901  # legacy internal hel
         msg = "can't have text and binary mode at once"
         raise ValueError(msg)
 
-    counts = [mode.count(x) for x in "rwa"]
+    counts = [mode.count(x) for x in "rwax"]
     if sum(counts) > 1:
         msg = "must have exactly one of read/write/append mode"
         raise ValueError(msg)
@@ -321,6 +320,8 @@ def _get_binary_mode(mode_str: str) -> str:  # noqa: C901  # legacy internal hel
         transfer("w")
     elif "r" in mode:
         transfer("r")
+    elif "x" in mode:
+        transfer("x")
     else:
         msg = "Must have exactly one of read/write/append mode and at most one plus"
         raise ValueError(msg)
@@ -427,17 +428,8 @@ def _open_binary_stream(uri: Uri, mode: str, transport_params: TransportParams) 
         A file-like object with a ``.name`` attribute.
 
     Raises:
-        NotImplementedError: If ``mode`` is not a supported binary mode.
         TypeError: If ``uri`` is not a string or integer file descriptor.
     """
-    if mode not in ("rb", "rb+", "wb", "wb+", "ab", "ab+"):
-        #
-        # This should really be a ValueError, but for the sake of compatibility
-        # with older versions, which raise NotImplementedError, we do the same.
-        #
-        msg = f"unsupported mode: {mode!r}"
-        raise NotImplementedError(msg)
-
     if isinstance(uri, int):
         #
         # We're working with a file descriptor.  If we open it, its name is

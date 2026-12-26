@@ -1302,8 +1302,8 @@ class SmartOpenTest(unittest.TestCase):
 
     def test_incorrect(self):
         """Incorrect."""
-        # incorrect file mode
-        with pytest.raises(NotImplementedError):
+        # valid mode of the builtin open, which only works for uncompressed local files
+        with pytest.raises(NotImplementedError, match="only supported for uncompressed local files"):
             smart_open.open("s3://bucket/key", "x")
         # correct write modes, incorrect scheme
         with pytest.raises(NotImplementedError):
@@ -2073,21 +2073,13 @@ def test_get_binary_mode(mode, expected):
     assert actual == expected
 
 
-@pytest.mark.parametrize(
-    "mode",
-    [
-        ("rw",),
-        ("rwa",),
-        ("rbt",),
-        ("r++",),
-        ("+",),
-        ("x",),
-    ],
-)
-def test_get_binary_mode_bad(mode):
-    """Get binary mode bad."""
-    with pytest.raises(ValueError):  # noqa: PT011  # legacy broad pytest.raises
-        smart_open.smart_open_lib._get_binary_mode(mode)  # test reaches into private state
+@pytest.mark.parametrize("mode", ["", "b", "+", "z", "rw", "rwa", "rr", "rz", "r++", "rbt", "xw", "xz"])
+@pytest.mark.parametrize("uri", ["s3://bucket/key", "file.txt.gz", os.devnull])
+def test_invalid_mode_raises_value_error(uri, mode):
+    """Raise ValueError for a mode that the builtin open rejects, whatever the transport and the compression."""
+    for opener in (smart_open.open, open):
+        with pytest.raises(ValueError, match="mode"):
+            opener(uri, mode)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="this test does not work on Windows")
