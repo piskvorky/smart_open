@@ -37,6 +37,10 @@ _DEFAULT_MIN_PART_SIZE = 50 * 1024**2
 
 _DEFAULT_WRITE_OPEN_KWARGS = {"ignore_flush": True}
 
+# By default the library decodes each chunk by the Content-Encoding of the blob, but its offsets count
+# stored bytes.  Decompression happens at the filename layer.
+_DEFAULT_READ_OPEN_KWARGS = {"raw_download": True}
+
 
 class _GCSUri(TypedDict):
     scheme: str
@@ -82,7 +86,7 @@ def open(  # noqa: PLR0913  # legacy public API; refactor in a dedicated PR
             method of the google-cloud-storage library. For reading only.
         blob_properties: Set properties on blob before writing. For writing only.
         blob_open_kwargs: Additional keyword arguments to propagate to the blob.open method
-            of the google-cloud-storage library.
+            of the google-cloud-storage library. When reading, `raw_download` defaults to True.
 
     Returns:
         A file-like object for the GCS blob.
@@ -141,7 +145,7 @@ def Reader(  # noqa: N802  # factory function named after returned class
         msg = f"blob {key} not found in {bucket}"
         raise google.cloud.exceptions.NotFound(msg)
 
-    return blob.open("rb", **blob_open_kwargs)
+    return blob.open("rb", **{**_DEFAULT_READ_OPEN_KWARGS, **blob_open_kwargs})
 
 
 def Writer(  # noqa: N802, PLR0913  # factory function named after returned class; legacy public API

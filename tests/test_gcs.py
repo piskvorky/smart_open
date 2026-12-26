@@ -5,9 +5,14 @@
 # from the MIT License (MIT).
 #
 
+import gzip
+import http.server
 import io
+import json
 import logging
 import os
+import re
+import threading
 import unittest
 import uuid
 import warnings
@@ -15,6 +20,7 @@ from collections import OrderedDict
 from unittest import mock
 
 import google.api_core.exceptions
+import google.auth.credentials
 import google.cloud
 import pytest
 
@@ -302,7 +308,7 @@ class OpenTest(unittest.TestCase):
         bucket.delete()
 
         if not DISABLE_MOCKS:
-            self.mock_gcs.stop()
+            mock.patch.stopall()
 
     def test_read_never_returns_none(self):
         """Read should never return None."""
@@ -344,7 +350,7 @@ class WriterTest(unittest.TestCase):
         cleanup_test_bucket(self.client)
         bucket = get_test_bucket(self.client)
         bucket.delete()
-        self.mock_gcs.stop()
+        mock.patch.stopall()
 
     def test_property_passthrough(self):
         """Property passthrough."""
@@ -387,6 +393,70 @@ class WriterTest(unittest.TestCase):
         """Non existing bucket."""
         with pytest.raises(google.cloud.exceptions.NotFound):
             smart_open.gcs.Writer("unknown_bucket", BLOB_NAME)
+
+
+TEXT = b"".join(b"%d hello\n" % i for i in range(1000))
+GZIPPED_TEXT = gzip.compress(TEXT)
+
+
+@pytest.fixture
+def gzip_encoded_params(monkeypatch):
+    """Transport params for a server whose objects are all GZIPPED_TEXT with Content-Encoding: gzip.
+
+    Like GCS, it sends the stored bytes and honours Range, because the library always accepts gzip.
+    """
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            status, headers, body = 200, {}, GZIPPED_TEXT
+            if "alt=media" not in self.path:
+                body = json.dumps({"size": str(len(GZIPPED_TEXT)), "contentEncoding": "gzip"}).encode()
+            else:
+                headers["Content-Encoding"] = "gzip"
+                start, end = re.fullmatch(
+                    r"bytes=(\d+)-(\d*)", self.headers.get("Range", "bytes=0-")
+                ).groups()
+                status, body = 206, body[int(start) : int(end) + 1 if end else None]
+                headers["Content-Range"] = f"bytes {start}-{int(start) + len(body) - 1}/{len(GZIPPED_TEXT)}"
+                if not body:
+                    status, headers = 416, {}
+            self.send_response(status)
+            for name, value in {**headers, "Content-Length": str(len(body))}.items():
+                self.send_header(name, value)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    monkeypatch.setenv("no_proxy", "127.0.0.1")  # a proxy from the environment cannot reach this server
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    client = google.cloud.storage.Client(
+        project="test",
+        credentials=google.auth.credentials.AnonymousCredentials(),
+        client_options={"api_endpoint": f"http://127.0.0.1:{server.server_port}"},
+    )
+    yield {"client": client, "blob_open_kwargs": {"chunk_size": 1024}}
+    server.shutdown()
+    server.server_close()
+
+
+def test_content_encoding_reads_stored_bytes(gzip_encoded_params):
+    """The Content-Encoding of a blob is ignored, only the compression parameter decompresses."""
+    with smart_open.open("gcs://bucket/key", "rb", transport_params=gzip_encoded_params) as fin:
+        assert fin.read(1500) + fin.read() == GZIPPED_TEXT
+        fin.seek(100)
+        assert fin.read(1500) == GZIPPED_TEXT[100:1600]
+    with smart_open.open("gcs://bucket/key.gz", "rb", transport_params=gzip_encoded_params) as fin:
+        assert b"".join(fin) == TEXT
+
+
+def test_content_encoding_decodes_on_request(gzip_encoded_params):
+    """The blob_open_kwargs win over the default."""
+    gzip_encoded_params["blob_open_kwargs"]["raw_download"] = False
+    with smart_open.open("gcs://bucket/key", "rb", transport_params=gzip_encoded_params) as fin:
+        assert fin.read() == TEXT
 
 
 if __name__ == "__main__":
