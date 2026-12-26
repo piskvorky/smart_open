@@ -209,6 +209,22 @@ class IncrementalBackoffTest(unittest.TestCase):
             #
             mock_sleep.assert_has_calls([mock.call(s) for s in (1, 2, 4, 8, 16)])
 
+    def test_every_body_is_empty(self):
+        """An empty body before the end of the object is retried with backoff, not requested forever."""
+        client = mock.Mock()
+        client.get_object.side_effect = [  # the first body, then one per retry
+            {
+                "Body": io.BytesIO(),
+                "ContentRange": "bytes 0-9/10",
+                "ResponseMetadata": {"RetryAttempts": 0, "HTTPStatusCode": 206},
+            }
+            for _ in range(6)
+        ]
+        reader = smart_open.s3._SeekableRawReader(client, "bucket", "key")  # test reaches into private state
+        with mock.patch("time.sleep") as mock_sleep, pytest.raises(OSError, match="failed to read"):
+            reader.read()
+        assert mock_sleep.call_args_list == [mock.call(s) for s in (1, 2, 4, 8, 16)]
+
     def test_every_second_read_fails(self):
         """Can we read from a stream that raises exceptions from time to time?"""
         reader = smart_open.s3._SeekableRawReader(
