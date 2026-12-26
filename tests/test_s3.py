@@ -946,6 +946,31 @@ def test_multipart_writer_failed_terminate_never_completes():
 
 
 @mock_s3
+def test_multipart_writer_retry_sends_whole_part():
+    """Send the part from its start again when the first attempt already read the buffer."""
+    _resource("s3").create_bucket(Bucket=BUCKET_NAME).wait_until_exists()
+    fout = smart_open.s3.MultipartWriter(BUCKET_NAME, WRITE_KEY_NAME)
+    upload_part = fout._client.upload_part  # test reaches into private state
+
+    def fail_after_sending_once(**kwargs):
+        if upload.call_count == 1:
+            kwargs["Body"].read()  # the request body was sent before S3 answered with the error
+            raise botocore.exceptions.ClientError({"Error": {"Code": "NoSuchUpload"}}, "UploadPart")
+        return upload_part(**kwargs)
+
+    with (
+        mock.patch.object(smart_open.s3.RETRY, "sleep_seconds", 0),
+        mock.patch.object(fout._client, "upload_part", side_effect=fail_after_sending_once) as upload,
+    ):
+        fout.write(b"hello")
+        fout.close()
+
+    assert upload.call_count == 2  # test uses inline magic value
+    with smart_open.s3.open(BUCKET_NAME, WRITE_KEY_NAME, "rb") as fin:
+        assert fin.read() == b"hello"
+
+
+@mock_s3
 class SinglepartWriterTest(unittest.TestCase):
     """Test writing into s3 files using single part upload."""
 

@@ -46,7 +46,7 @@ if TYPE_CHECKING:
     from _typeshed import WriteableBuffer
     from botocore.response import StreamingBody
     from mypy_boto3_s3.client import S3Client
-    from mypy_boto3_s3.type_defs import CompletedMultipartUploadTypeDef
+    from mypy_boto3_s3.type_defs import CompletedMultipartUploadTypeDef, UploadPartOutputTypeDef
     from typing_extensions import Buffer, Self
 
     from smart_open._typing import TransportParams
@@ -1211,7 +1211,6 @@ class MultipartWriter(io.BufferedIOBase):
             self._buf.tell(),
             self._total_bytes / 1024.0**3,
         )
-        self._buf.seek(0)
 
         #
         # Network problems in the middle of an upload are particularly
@@ -1219,16 +1218,7 @@ class MultipartWriter(io.BufferedIOBase):
         # of a temporary connection problem, so this part needs to be
         # especially robust.
         #
-        upload = RETRY._do(  # noqa: SLF001  # intra-package coupling
-            functools.partial(
-                self._client.upload_part,
-                Bucket=self._bucket,
-                Key=self._key,
-                UploadId=self._upload_id,
-                PartNumber=part_num,
-                Body=self._buf,
-            )
-        )
+        upload = RETRY._do(functools.partial(self._send_part, part_num))  # noqa: SLF001  # intra-package coupling
 
         self._parts.append({"ETag": upload["ETag"], "PartNumber": part_num})
         logger.debug("%s: upload of part_num #%i finished", self, part_num)
@@ -1237,6 +1227,17 @@ class MultipartWriter(io.BufferedIOBase):
 
         self._buf.seek(0)
         self._buf.truncate(0)
+
+    def _send_part(self, part_num: int) -> UploadPartOutputTypeDef:
+        assert self._upload_id is not None  # noqa: S101  # only called during an active upload
+        self._buf.seek(0)  # a failed attempt may have read the buffer already
+        return self._client.upload_part(
+            Bucket=self._bucket,
+            Key=self._key,
+            UploadId=self._upload_id,
+            PartNumber=part_num,
+            Body=self._buf,
+        )
 
     def __enter__(self) -> Self:
         """Enter the multipart writer context manager."""
