@@ -202,18 +202,18 @@ class _RawReader:
             # Similarly, we can't seek past the last byte.  Do nothing here.
             #
             return b""
-        if size == -1:
-            stream = self._blob.download_blob(offset=self._position, max_concurrency=self._concurrency)
-        else:
-            stream = self._blob.download_blob(
-                offset=self._position, max_concurrency=self._concurrency, length=size
-            )
+        #
+        # By default the SDK decodes each range by the Content-Encoding of the blob, but our size and
+        # offsets count stored bytes.  Decompression happens at the filename layer.
+        #
+        stream = self._blob.download_blob(
+            offset=self._position,
+            length=None if size == -1 else size,
+            max_concurrency=self._concurrency,
+            decompress=False,
+        )
         logger.debug("reading with a max concurrency of %d", self._concurrency)
-        if isinstance(stream, azure.storage.blob.StorageStreamDownloader):
-            binary = stream.readall()
-        else:
-            binary = stream.read()
-        return cast("bytes", binary)
+        return cast("bytes", stream.readall())
 
 
 class Reader(io.BufferedIOBase):

@@ -138,9 +138,13 @@ FUNCTIONS
                 The port to connect to.
             secure_connection:
                 True for FTPS, False for FTP.
-            transport_params:
-                Additional parameters for the FTP connection.
-                Currently supported parameters: timeout, source_address, encoding.
+            timeout:
+                The timeout in seconds for each socket operation.
+                None waits forever. Defaults to `socket.getdefaulttimeout()`.
+            source_address:
+                The local (host, port) to connect from.
+            encoding:
+                The encoding of file names. Defaults to "utf-8".
 
             gcs/gs (smart_open/gcs.py)
             ~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -163,7 +167,7 @@ FUNCTIONS
                 Set properties on blob before writing. For writing only.
             blob_open_kwargs:
                 Additional keyword arguments to propagate to the blob.open method
-                of the google-cloud-storage library.
+                of the google-cloud-storage library. When reading, `raw_download` defaults to True.
 
             hdfs/viewfs (smart_open/hdfs.py)
             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

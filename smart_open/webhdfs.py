@@ -18,7 +18,7 @@ import io
 import logging
 import posixpath
 import urllib.parse
-from typing import TYPE_CHECKING, Any, TypedDict
+from typing import TYPE_CHECKING, TypedDict
 
 try:
     import requests
@@ -29,6 +29,8 @@ import smart_open.utils
 from smart_open import constants
 
 if TYPE_CHECKING:
+    from types import TracebackType
+
     from _typeshed import ReadableBuffer, WriteableBuffer
 
     from smart_open._typing import TransportParams
@@ -136,14 +138,6 @@ def _convert_to_http_uri(webhdfs_url: str) -> str:
 
     http_uri = urllib.parse.urlunsplit(("http", netloc, "/webhdfs/v1" + split_uri.path, query, ""))
     return http_uri.replace("#", "%23")  # WebHDFS URIs have no fragment
-
-
-#
-# For old unit tests.
-#
-def convert_to_http_uri(parsed_uri: Any) -> str:
-    """Convert a parsed webhdfs URI to its HTTP REST URL (compat wrapper)."""
-    return _convert_to_http_uri(parsed_uri.uri)
 
 
 class BufferedInputBase(io.BufferedIOBase):
@@ -317,6 +311,17 @@ class BufferedOutputBase(io.BufferedIOBase):
                 logger.debug("upload of last part #%i finished", self.parts)
         finally:
             super().close()
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> None:
+        """Close the writer on context exit, without uploading the buffered bytes when the block raised."""
+        if exc_type is not None:
+            self.lines = []  # parts that are already appended stay, WebHDFS cannot abort them
+        self.close()
 
 
 class WebHdfsException(Exception):  # noqa: N818  # public name

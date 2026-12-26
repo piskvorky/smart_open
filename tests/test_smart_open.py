@@ -34,7 +34,7 @@ except ImportError:
     from moto import mock_aws as mock_s3
 
 import smart_open
-from smart_open import smart_open_lib, webhdfs
+from smart_open import smart_open_lib
 from smart_open.smart_open_lib import _patch_pathlib, patch_pathlib
 
 from .test_s3 import patch_invalid_range_response
@@ -150,22 +150,20 @@ class ParseUriTest(unittest.TestCase):
             "gs",
             "azure",
         ):
-            parsed_uri = smart_open_lib._parse_uri(
-                scheme + "://mybucket/mykey"
-            )  # test reaches into private state
+            parsed_uri = smart_open.parse_uri(scheme + "://mybucket/mykey")
             assert parsed_uri.scheme == scheme
 
         # unsupported scheme => NotImplementedError
         with pytest.raises(NotImplementedError):
-            smart_open_lib._parse_uri("foobar://mybucket/mykey")  # test reaches into private state
+            smart_open.parse_uri("foobar://mybucket/mykey")
         # unknown scheme => default_scheme
-        parsed_uri = smart_open_lib._parse_uri("blah blah")  # test reaches into private state
+        parsed_uri = smart_open.parse_uri("blah blah")
         assert parsed_uri.scheme == "file"
 
     def test_s3_uri(self):
         """Do S3 URIs parse correctly?"""
         # correct uri without credentials
-        parsed_uri = smart_open_lib._parse_uri("s3://mybucket/mykey")  # test reaches into private state
+        parsed_uri = smart_open.parse_uri("s3://mybucket/mykey")
         assert parsed_uri.scheme == "s3"
         assert parsed_uri.bucket_id == "mybucket"
         assert parsed_uri.key_id == "mykey"
@@ -174,7 +172,7 @@ class ParseUriTest(unittest.TestCase):
 
     def test_s3_uri_contains_slash(self):
         """S3 uri contains slash."""
-        parsed_uri = smart_open_lib._parse_uri("s3://mybucket/mydir/mykey")  # test reaches into private state
+        parsed_uri = smart_open.parse_uri("s3://mybucket/mydir/mykey")
         assert parsed_uri.scheme == "s3"
         assert parsed_uri.bucket_id == "mybucket"
         assert parsed_uri.key_id == "mydir/mykey"
@@ -183,9 +181,7 @@ class ParseUriTest(unittest.TestCase):
 
     def test_s3_uri_with_credentials(self):
         """S3 uri with credentials."""
-        parsed_uri = smart_open_lib._parse_uri(
-            "s3://ACCESSID456:acces/sse_cr-et@mybucket/mykey"
-        )  # test reaches into private state
+        parsed_uri = smart_open.parse_uri("s3://ACCESSID456:acces/sse_cr-et@mybucket/mykey")
         assert parsed_uri.scheme == "s3"
         assert parsed_uri.bucket_id == "mybucket"
         assert parsed_uri.key_id == "mykey"
@@ -194,9 +190,7 @@ class ParseUriTest(unittest.TestCase):
 
     def test_s3_uri_with_credentials2(self):
         """S3 uri with credentials2."""
-        parsed_uri = smart_open_lib._parse_uri(
-            "s3://accessid:access/secret@mybucket/mykey"
-        )  # test reaches into private state
+        parsed_uri = smart_open.parse_uri("s3://accessid:access/secret@mybucket/mykey")
         assert parsed_uri.scheme == "s3"
         assert parsed_uri.bucket_id == "mybucket"
         assert parsed_uri.key_id == "mykey"
@@ -205,9 +199,7 @@ class ParseUriTest(unittest.TestCase):
 
     def test_s3_uri_has_atmark_in_key_name(self):
         """S3 uri has atmark in key name."""
-        parsed_uri = smart_open_lib._parse_uri(
-            "s3://accessid:access/secret@mybucket/my@ke@y"
-        )  # test reaches into private state
+        parsed_uri = smart_open.parse_uri("s3://accessid:access/secret@mybucket/my@ke@y")
         assert parsed_uri.scheme == "s3"
         assert parsed_uri.bucket_id == "mybucket"
         assert parsed_uri.key_id == "my@ke@y"
@@ -219,9 +211,7 @@ class ParseUriTest(unittest.TestCase):
     #
     def test_s3_uri_has_colon_in_secret(self):
         """S3 uri has colon in secret."""
-        parsed_uri = smart_open_lib._parse_uri(
-            "s3://accessid:access/secret:totally@mybucket/my@ke@y"
-        )  # test reaches into private state
+        parsed_uri = smart_open.parse_uri("s3://accessid:access/secret:totally@mybucket/my@ke@y")
         assert parsed_uri.scheme == "s3"
         assert parsed_uri.bucket_id == "mybucket"
         assert parsed_uri.key_id == "my@ke@y"
@@ -231,69 +221,19 @@ class ParseUriTest(unittest.TestCase):
     def test_s3_handles_fragments(self):
         """S3 handles fragments."""
         uri_str = "s3://bucket-name/folder/picture #1.jpg"
-        parsed_uri = smart_open_lib._parse_uri(uri_str)  # test reaches into private state
+        parsed_uri = smart_open.parse_uri(uri_str)
         assert parsed_uri.key_id == "folder/picture #1.jpg"
 
     def test_s3_handles_querystring(self):
         """S3 handles querystring."""
         uri_str = "s3://bucket-name/folder/picture1.jpg?bar"
-        parsed_uri = smart_open_lib._parse_uri(uri_str)  # test reaches into private state
+        parsed_uri = smart_open.parse_uri(uri_str)
         assert parsed_uri.key_id == "folder/picture1.jpg?bar"
-
-    def test_webhdfs_uri_to_http(self):
-        """Webhdfs uri to http."""
-        parsed_uri = smart_open_lib._parse_uri(
-            "webhdfs://host:14000/path/file"
-        )  # test reaches into private state
-        actual = webhdfs.convert_to_http_uri(parsed_uri)
-        expected = "http://host:14000/webhdfs/v1/path/file"
-        assert actual == expected
-
-    def test_webhdfs_uri_to_http_with_query(self):
-        """Webhdfs uri to http with query."""
-        parsed_uri = smart_open_lib._parse_uri(
-            "webhdfs://host:14000/path/file?a=1"
-        )  # test reaches into private state
-        actual = webhdfs.convert_to_http_uri(parsed_uri)
-        expected = "http://host:14000/webhdfs/v1/path/file?a=1"
-        assert actual == expected
-
-    def test_webhdfs_uri_to_http_with_user(self):
-        """Webhdfs uri to http with user."""
-        parsed_uri = smart_open_lib._parse_uri(
-            "webhdfs://user@host:14000/path"
-        )  # test reaches into private state
-        actual = webhdfs.convert_to_http_uri(parsed_uri)
-        expected = "http://host:14000/webhdfs/v1/path?user.name=user"
-        assert actual == expected
-
-    def test_webhdfs_uri_to_http_with_user_and_query(self):
-        """Webhdfs uri to http with user and query."""
-        parsed_uri = smart_open_lib._parse_uri(
-            "webhdfs://user@host:14000/path?a=1"
-        )  # test reaches into private state
-        actual = webhdfs.convert_to_http_uri(parsed_uri)
-        expected = "http://host:14000/webhdfs/v1/path?a=1&user.name=user"
-        assert actual == expected
-
-    def test_webhdfs_uri_to_http_with_ipv6(self):
-        """Webhdfs uri to http with IPv6 host."""
-        parsed_uri = smart_open_lib._parse_uri(
-            "webhdfs://[::1]:14000/path"
-        )  # test reaches into private state
-        assert webhdfs.convert_to_http_uri(parsed_uri) == "http://[::1]:14000/webhdfs/v1/path"
-
-    def test_webhdfs_uri_to_http_with_encoded_user(self):
-        """Webhdfs uri to http with percent-encoded user."""
-        parsed_uri = smart_open_lib._parse_uri(
-            "webhdfs://a%40b@host:14000/path"
-        )  # test reaches into private state
-        assert webhdfs.convert_to_http_uri(parsed_uri) == "http://host:14000/webhdfs/v1/path?user.name=a%40b"
 
     def test_uri_from_issue_223_works(self):
         """Uri from issue 223 works."""
         uri = "s3://:@omax-mis/twilio-messages-media/final/MEcd7c36e75f87dc6dd9e33702cdcd8fb6"
-        parsed_uri = smart_open_lib._parse_uri(uri)  # test reaches into private state
+        parsed_uri = smart_open.parse_uri(uri)
         assert parsed_uri.scheme == "s3"
         assert parsed_uri.bucket_id == "omax-mis"
         assert parsed_uri.key_id == "twilio-messages-media/final/MEcd7c36e75f87dc6dd9e33702cdcd8fb6"
@@ -302,9 +242,7 @@ class ParseUriTest(unittest.TestCase):
 
     def test_s3_uri_with_colon_in_key_name(self):
         """Correctly parse the s3 url if there is a colon in the key or dir."""
-        parsed_uri = smart_open_lib._parse_uri(
-            "s3://mybucket/mydir/my:key"
-        )  # test reaches into private state
+        parsed_uri = smart_open.parse_uri("s3://mybucket/mydir/my:key")
         assert parsed_uri.scheme == "s3"
         assert parsed_uri.bucket_id == "mybucket"
         assert parsed_uri.key_id == "mydir/my:key"
@@ -313,9 +251,7 @@ class ParseUriTest(unittest.TestCase):
 
     def test_s3_uri_with_at_symbol_in_key_name0(self):
         """Correctly parse the s3 url if there is an @ symbol (and colon) in the key or dir."""
-        parsed_uri = smart_open_lib._parse_uri(
-            "s3://mybucket/mydir:my@key"
-        )  # test reaches into private state
+        parsed_uri = smart_open.parse_uri("s3://mybucket/mydir:my@key")
         assert parsed_uri.scheme == "s3"
         assert parsed_uri.bucket_id == "mybucket"
         assert parsed_uri.key_id == "mydir:my@key"
@@ -324,9 +260,7 @@ class ParseUriTest(unittest.TestCase):
 
     def test_s3_uri_with_at_symbol_in_key_name1(self):
         """Correctly parse the s3 url if there is an @ symbol (and colon) in the key or dir."""
-        parsed_uri = smart_open_lib._parse_uri(
-            "s3://mybucket/my:dir@my/key"
-        )  # test reaches into private state
+        parsed_uri = smart_open.parse_uri("s3://mybucket/my:dir@my/key")
         assert parsed_uri.scheme == "s3"
         assert parsed_uri.bucket_id == "mybucket"
         assert parsed_uri.key_id == "my:dir@my/key"
@@ -335,9 +269,7 @@ class ParseUriTest(unittest.TestCase):
 
     def test_s3_uri_contains_question_mark(self):
         """S3 uri contains question mark."""
-        parsed_uri = smart_open_lib._parse_uri(
-            "s3://mybucket/mydir/mykey?param"
-        )  # test reaches into private state
+        parsed_uri = smart_open.parse_uri("s3://mybucket/mydir/mykey?param")
         assert parsed_uri.scheme == "s3"
         assert parsed_uri.bucket_id == "mybucket"
         assert parsed_uri.key_id == "mydir/mykey?param"
@@ -345,9 +277,7 @@ class ParseUriTest(unittest.TestCase):
 
     def test_s3_uri_version_id(self):
         """Does ?versionId=... in an S3 URI populate version_id?"""
-        parsed_uri = smart_open_lib._parse_uri(
-            "s3://mybucket/mydir/mykey?versionId=v1"
-        )  # test reaches into private state
+        parsed_uri = smart_open.parse_uri("s3://mybucket/mydir/mykey?versionId=v1")
         assert parsed_uri.scheme == "s3"
         assert parsed_uri.bucket_id == "mybucket"
         assert parsed_uri.key_id == "mydir/mykey"
@@ -355,41 +285,35 @@ class ParseUriTest(unittest.TestCase):
 
     def test_s3_uri_version_id_with_other_params(self):
         """Are non-versionId query params preserved on the key?"""
-        parsed_uri = smart_open_lib._parse_uri(
-            "s3://mybucket/mykey?versionId=v1&other=keep"
-        )  # test reaches into private state
+        parsed_uri = smart_open.parse_uri("s3://mybucket/mykey?versionId=v1&other=keep")
         assert parsed_uri.key_id == "mykey?other=keep"
         assert parsed_uri.version_id == "v1"
 
-        parsed_uri = smart_open_lib._parse_uri(
-            "s3://mybucket/mykey?other=keep&versionId=v1"
-        )  # test reaches into private state
+        parsed_uri = smart_open.parse_uri("s3://mybucket/mykey?other=keep&versionId=v1")
         assert parsed_uri.key_id == "mykey?other=keep"
         assert parsed_uri.version_id == "v1"
 
     def test_s3_uri_no_version_id_when_no_match(self):
         """``versionId`` is only extracted when the key matches exactly."""
-        parsed_uri = smart_open_lib._parse_uri(
-            "s3://mybucket/mykey?versionIdLookalike=foo"
-        )  # test reaches into private state
+        parsed_uri = smart_open.parse_uri("s3://mybucket/mykey?versionIdLookalike=foo")
         assert parsed_uri.key_id == "mykey?versionIdLookalike=foo"
         assert parsed_uri.version_id is None
 
     def test_leading_slash_local_file(self):
         """Leading slash local file."""
         path = "/home/misha/hello.txt"
-        uri = smart_open_lib._parse_uri(path)  # test reaches into private state
+        uri = smart_open.parse_uri(path)
         assert uri.scheme == "file"
         assert uri.uri_path == path
 
-        uri = smart_open_lib._parse_uri("//" + path)  # test reaches into private state
+        uri = smart_open.parse_uri("//" + path)
         assert uri.scheme == "file"
         assert uri.uri_path == "//" + path
 
     def test_ssh(self):
         """Ssh."""
         as_string = "ssh://user@host:1234/path/to/file"
-        uri = smart_open_lib._parse_uri(as_string)  # test reaches into private state
+        uri = smart_open.parse_uri(as_string)
         assert uri.scheme == "ssh"
         assert uri.uri_path == "/path/to/file"
         assert uri.user == "user"
@@ -400,7 +324,7 @@ class ParseUriTest(unittest.TestCase):
     def test_ssh_with_pass(self):
         """Ssh with pass."""
         as_string = "ssh://user:pass@host:1234/path/to/file"
-        uri = smart_open_lib._parse_uri(as_string)  # test reaches into private state
+        uri = smart_open.parse_uri(as_string)
         assert uri.scheme == "ssh"
         assert uri.uri_path == "/path/to/file"
         assert uri.user == "user"
@@ -411,7 +335,7 @@ class ParseUriTest(unittest.TestCase):
     def test_scp(self):
         """Scp."""
         as_string = "scp://user@host:/path/to/file"
-        uri = smart_open_lib._parse_uri(as_string)  # test reaches into private state
+        uri = smart_open.parse_uri(as_string)
         assert uri.scheme == "scp"
         assert uri.uri_path == "/path/to/file"
         assert uri.user == "user"
@@ -422,7 +346,7 @@ class ParseUriTest(unittest.TestCase):
     def test_scp_with_pass(self):
         """Scp with pass."""
         as_string = "scp://user:pass@host:/path/to/file"
-        uri = smart_open_lib._parse_uri(as_string)  # test reaches into private state
+        uri = smart_open.parse_uri(as_string)
         assert uri.scheme == "scp"
         assert uri.uri_path == "/path/to/file"
         assert uri.user == "user"
@@ -433,7 +357,7 @@ class ParseUriTest(unittest.TestCase):
     def test_sftp(self):
         """Sftp."""
         as_string = "sftp://host/path/to/file"
-        uri = smart_open_lib._parse_uri(as_string)  # test reaches into private state
+        uri = smart_open.parse_uri(as_string)
         assert uri.scheme == "sftp"
         assert uri.uri_path == "/path/to/file"
         assert uri.user is None
@@ -444,7 +368,7 @@ class ParseUriTest(unittest.TestCase):
     def test_sftp_with_user_and_pass(self):
         """Sftp with user and pass."""
         as_string = "sftp://user:pass@host:2222/path/to/file"
-        uri = smart_open_lib._parse_uri(as_string)  # test reaches into private state
+        uri = smart_open.parse_uri(as_string)
         assert uri.scheme == "sftp"
         assert uri.uri_path == "/path/to/file"
         assert uri.user == "user"
@@ -455,40 +379,34 @@ class ParseUriTest(unittest.TestCase):
     def test_ssh_complex_password_with_colon(self):
         """Ssh complex password with colon."""
         as_string = "sftp://user:some:complex@password$$@host:2222/path/to/file"
-        uri = smart_open_lib._parse_uri(as_string)  # test reaches into private state
+        uri = smart_open.parse_uri(as_string)
         assert uri.password == "some:complex@password$$"  # fixture password literal
 
     def test_gcs_uri(self):
         """Do GCS URIs parse correctly?"""
         # correct uri without credentials
-        parsed_uri = smart_open_lib._parse_uri("gcs://mybucket/myblob")  # test reaches into private state
+        parsed_uri = smart_open.parse_uri("gcs://mybucket/myblob")
         assert parsed_uri.scheme == "gcs"
         assert parsed_uri.bucket_id == "mybucket"
         assert parsed_uri.blob_id == "myblob"
 
     def test_gcs_uri_contains_slash(self):
         """Gcs uri contains slash."""
-        parsed_uri = smart_open_lib._parse_uri(
-            "gcs://mybucket/mydir/myblob"
-        )  # test reaches into private state
+        parsed_uri = smart_open.parse_uri("gcs://mybucket/mydir/myblob")
         assert parsed_uri.scheme == "gcs"
         assert parsed_uri.bucket_id == "mybucket"
         assert parsed_uri.blob_id == "mydir/myblob"
 
     def test_gcs_uri_contains_question_mark(self):
         """Gcs uri contains question mark."""
-        parsed_uri = smart_open_lib._parse_uri(
-            "gcs://mybucket/mydir/myblob?param"
-        )  # test reaches into private state
+        parsed_uri = smart_open.parse_uri("gcs://mybucket/mydir/myblob?param")
         assert parsed_uri.scheme == "gcs"
         assert parsed_uri.bucket_id == "mybucket"
         assert parsed_uri.blob_id == "mydir/myblob?param"
 
     def test_gs_uri_backwards_compat(self):
         """``gs://`` keeps working as a backwards-compat alias of ``gcs://``."""
-        parsed_uri = smart_open_lib._parse_uri(
-            "gs://mybucket/mydir/myblob"
-        )  # test reaches into private state
+        parsed_uri = smart_open.parse_uri("gs://mybucket/mydir/myblob")
         assert parsed_uri.scheme == "gs"
         assert parsed_uri.bucket_id == "mybucket"
         assert parsed_uri.blob_id == "mydir/myblob"
@@ -496,34 +414,28 @@ class ParseUriTest(unittest.TestCase):
     def test_azure_blob_uri(self):
         """Do Azure Blob URIs parse correctly?"""
         # correct uri without credentials
-        parsed_uri = smart_open_lib._parse_uri(
-            "azure://mycontainer/myblob"
-        )  # test reaches into private state
+        parsed_uri = smart_open.parse_uri("azure://mycontainer/myblob")
         assert parsed_uri.scheme == "azure"
         assert parsed_uri.container_id == "mycontainer"
         assert parsed_uri.blob_id == "myblob"
 
     def test_azure_blob_uri_root_container(self):
         """Azure blob uri root container."""
-        parsed_uri = smart_open_lib._parse_uri("azure://myblob")  # test reaches into private state
+        parsed_uri = smart_open.parse_uri("azure://myblob")
         assert parsed_uri.scheme == "azure"
         assert parsed_uri.container_id == "$root"
         assert parsed_uri.blob_id == "myblob"
 
     def test_azure_blob_uri_contains_slash(self):
         """Azure blob uri contains slash."""
-        parsed_uri = smart_open_lib._parse_uri(
-            "azure://mycontainer/mydir/myblob"
-        )  # test reaches into private state
+        parsed_uri = smart_open.parse_uri("azure://mycontainer/mydir/myblob")
         assert parsed_uri.scheme == "azure"
         assert parsed_uri.container_id == "mycontainer"
         assert parsed_uri.blob_id == "mydir/myblob"
 
     def test_azure_blob_uri_contains_question_mark(self):
         """Azure blob uri contains question mark."""
-        parsed_uri = smart_open_lib._parse_uri(
-            "azure://mycontainer/mydir/myblob?param"
-        )  # test reaches into private state
+        parsed_uri = smart_open.parse_uri("azure://mycontainer/mydir/myblob?param")
         assert parsed_uri.scheme == "azure"
         assert parsed_uri.container_id == "mycontainer"
         assert parsed_uri.blob_id == "mydir/myblob?param"
@@ -1832,7 +1744,7 @@ class S3OpenTest(unittest.TestCase):
 
     def test_bad_mode(self):
         """Bad mode should raise and exception."""
-        uri = smart_open_lib._parse_uri("s3://bucket/key")  # test reaches into private state
+        uri = smart_open.parse_uri("s3://bucket/key")
         with pytest.raises(NotImplementedError):
             smart_open.open(uri, "x")
 

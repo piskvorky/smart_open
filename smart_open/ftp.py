@@ -17,7 +17,7 @@ from contextlib import ExitStack
 from ftplib import FTP, FTP_TLS, error_reply
 from typing import IO, TYPE_CHECKING, Any, TypedDict, cast
 
-from smart_open.utils import safe_urlsplit
+from smart_open.utils import check_kwargs, safe_urlsplit
 
 if TYPE_CHECKING:
     from smart_open._typing import TransportParams
@@ -29,6 +29,9 @@ SCHEMES = ("ftp", "ftps")
 """Supported URL schemes."""
 
 DEFAULT_PORT = 21
+
+# ftplib's own default, which follows socket.setdefaulttimeout(), while None waits forever
+DEFAULT_TIMEOUT = FTP().timeout  # noqa: S321  # this module's purpose
 
 URI_EXAMPLES = (
     "ftp://username@host/path/file",
@@ -69,6 +72,8 @@ def parse_uri(uri_as_string: str) -> _FTPUri:
 
 def open_uri(uri: str, mode: str, transport_params: TransportParams) -> IO[Any]:
     """Open an FTP/FTPS URI using the given mode and transport params."""
+    # check against _connect, because open also has the parameters that come from the URI, e.g. the host
+    kwargs = check_kwargs(_connect, transport_params)
     parsed_uri: dict[str, Any] = dict(parse_uri(uri))
     uri_path = parsed_uri.pop("uri_path")
     scheme = parsed_uri.pop("scheme")
@@ -77,25 +82,9 @@ def open_uri(uri: str, mode: str, transport_params: TransportParams) -> IO[Any]:
         uri_path,
         mode,
         secure_connection=secure_conn,
-        transport_params=transport_params,
         **parsed_uri,
+        **kwargs,
     )
-
-
-def convert_transport_params_to_args(transport_params: TransportParams) -> dict[str, Any]:
-    """Return the subset of `transport_params` that the FTP client accepts."""
-    supported_keywords = [
-        "timeout",
-        "source_address",
-        "encoding",
-    ]
-    unsupported_keywords = [k for k in transport_params if k not in supported_keywords]
-    kwargs = {k: v for (k, v) in transport_params.items() if k in supported_keywords}
-
-    if unsupported_keywords:
-        logger.warning("ignoring unsupported ftp keyword arguments: %r", unsupported_keywords)
-
-    return kwargs
 
 
 def _connect(  # noqa: PLR0913  # legacy internal helper; refactor in a dedicated PR
@@ -104,9 +93,11 @@ def _connect(  # noqa: PLR0913  # legacy internal helper; refactor in a dedicate
     port: int,
     password: str | None,
     secure_connection: bool,  # noqa: FBT001  # legacy internal helper
-    transport_params: TransportParams,
+    timeout: float | None = DEFAULT_TIMEOUT,
+    source_address: tuple[str, int] | None = None,
+    encoding: str = "utf-8",
 ) -> FTP | FTP_TLS:
-    kwargs = convert_transport_params_to_args(transport_params)
+    kwargs: dict[str, Any] = {"timeout": timeout, "source_address": source_address, "encoding": encoding}
     ftp: FTP | FTP_TLS
     if secure_connection:
         ssl_context = ssl.create_default_context(purpose=ssl.Purpose.SERVER_AUTH)
@@ -139,7 +130,9 @@ def open(  # noqa: PLR0913  # legacy public API; refactor in a dedicated PR
     password: str | None = None,
     port: int = DEFAULT_PORT,
     secure_connection: bool = False,  # noqa: FBT001, FBT002  # public API
-    transport_params: TransportParams | None = None,
+    timeout: float | None = DEFAULT_TIMEOUT,
+    source_address: tuple[str, int] | None = None,
+    encoding: str = "utf-8",
 ) -> IO[Any]:
     """Open a file for reading or writing via FTP/FTPS.
 
@@ -151,8 +144,10 @@ def open(  # noqa: PLR0913  # legacy public API; refactor in a dedicated PR
         password: The password for the specified username.
         port: The port to connect to.
         secure_connection: True for FTPS, False for FTP.
-        transport_params: Additional parameters for the FTP connection.
-            Currently supported parameters: timeout, source_address, encoding.
+        timeout: The timeout in seconds for each socket operation.
+            None waits forever. Defaults to `socket.getdefaulttimeout()`.
+        source_address: The local (host, port) to connect from.
+        encoding: The encoding of file names. Defaults to "utf-8".
 
     Returns:
         A file-like object for the remote FTP/FTPS file.
@@ -167,8 +162,6 @@ def open(  # noqa: PLR0913  # legacy public API; refactor in a dedicated PR
     if not user:
         msg = "you must specify the user"
         raise ValueError(msg)
-    if not transport_params:
-        transport_params = {}
     mode_to_ftp_cmds = {
         "rb": ("RETR", "rb"),
         "wb": ("STOR", "wb"),
@@ -179,7 +172,7 @@ def open(  # noqa: PLR0913  # legacy public API; refactor in a dedicated PR
     except KeyError as err:
         msg = f"unsupported mode: {mode!r}"
         raise NotImplementedError(msg) from err
-    conn = _connect(host, user, port, password, secure_connection, transport_params)
+    conn = _connect(host, user, port, password, secure_connection, timeout, source_address, encoding)
     with ExitStack() as cleanup:
         cleanup.callback(conn.close)
         conn.voidcmd("TYPE I")
