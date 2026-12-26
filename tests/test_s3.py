@@ -475,7 +475,11 @@ class ReaderTest(BaseTest):
     def test_to_boto3(self):
         """To boto3."""
         # set defer_seek to verify that to_boto3() doesn't trigger an unnecessary API call
-        with self.assertApiCalls(), smart_open.s3.Reader(BUCKET_NAME, KEY_NAME, defer_seek=True) as fin:
+        with (
+            self.assertApiCalls(),
+            smart_open.s3.Reader(BUCKET_NAME, KEY_NAME, defer_seek=True) as fin,
+            pytest.warns(DeprecationWarning, match="to_boto3"),
+        ):
             returned_obj = fin.to_boto3(_resource("s3"))
 
         boto3_body = returned_obj.get()["Body"].read()
@@ -810,7 +814,8 @@ class MultipartWriterTest(unittest.TestCase):
 
         with smart_open.s3.open(BUCKET_NAME, KEY_NAME, "wb") as fout:
             fout.write(contents)
-            returned_obj = fout.to_boto3(_resource("s3"))
+            with pytest.warns(DeprecationWarning, match="to_boto3"):
+                returned_obj = fout.to_boto3(_resource("s3"))
 
         boto3_body = returned_obj.get()["Body"].read()
         assert contents == boto3_body
