@@ -92,10 +92,12 @@ Connection errors and timeouts still raise the exceptions of botocore.
 
 ## An invalid mode raises `ValueError`
 
-Tracked in [#1072](https://github.com/piskvorky/smart_open/pull/1072).
+Tracked in [#1072](https://github.com/piskvorky/smart_open/pull/1072) and [#1076](https://github.com/piskvorky/smart_open/pull/1076).
 `smart_open.open(uri, 'z')` now raises `ValueError` for every URI, like the built-in `open`.
 It used to raise `NotImplementedError`, except for uncompressed local files.
 A valid mode that a transport does not support still raises `NotImplementedError`, for example `'ab'` on S3, and now also `'rb+'` on FTP, which used to raise `ValueError`.
+`'rb+'`, `'wb+'` and `'ab+'` on a compressed file now raise `ValueError` for every URI, before the file is opened.
+Local and SSH files already raised it, but `'wb+'` emptied the file first.
 
 ## S3 `to_boto3()` removed
 
