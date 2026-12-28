@@ -2145,6 +2145,43 @@ def test_abort_when_open_fails(multipart_upload, extension, options, error):
     assert client.get_object(Bucket="test-bucket", Key=key)["Body"].read() == b"original contents"
 
 
+@pytest.mark.parametrize("mode", ["wb", "w"])
+@pytest.mark.parametrize("extension", ["", ".gz", ".bz2", ".xz"])
+@mock_s3
+def test_inner_tells_the_stored_size(extension, mode):
+    """Does inner count the bytes that are stored, not the ones that are written?"""
+    client = boto3.client("s3", region_name="us-east-1")
+    client.create_bucket(Bucket="test-bucket")
+    text = hashlib.shake_256(b"test payload").hexdigest(500_000)
+
+    with smart_open.open(
+        f"s3://test-bucket/key{extension}", mode, transport_params={"client": client}
+    ) as fout:
+        fout.write(text if mode == "w" else text.encode())
+        fout.flush()
+        position = fout.inner.tell()
+
+    size = client.head_object(Bucket="test-bucket", Key=f"key{extension}")["ContentLength"]
+    if extension:
+        assert 0 < position <= size < len(text)
+    else:
+        assert position == size == len(text)
+
+
+@mock_s3
+def test_close_in_context_closes_inner():
+    """Is the upload completed by an explicit close, before the context exits?"""
+    client = boto3.client("s3", region_name="us-east-1")
+    client.create_bucket(Bucket="test-bucket")
+
+    with smart_open.open("s3://test-bucket/key.gz", "wb", transport_params={"client": client}) as fout:
+        fout.write(b"hello")
+        fout.close()
+        body = client.get_object(Bucket="test-bucket", Key="key.gz")["Body"].read()
+
+    assert gzip.decompress(body) == b"hello"
+
+
 @pytest.mark.parametrize("extension", ["", ".gz"])
 @mock_s3
 def test_abort_when_outer_exit_fails(extension):

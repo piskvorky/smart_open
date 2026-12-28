@@ -214,6 +214,31 @@ with tempfile.NamedTemporaryFile() as tmp:
 
 This option reduces memory usage at the expense of additional disk I/O (writing to and reading from a hard disk is slower).
 
+## How to Limit the Size of Compressed Files
+
+`tell()` on a compressed file returns the position in the uncompressed data.
+To split output by compressed size, use the position of the `inner` stream, below the compression:
+
+```python
+from itertools import chain, count
+
+from smart_open import open
+
+rows = iter(rows)
+for part in count(1):
+    first = next(rows, None)
+    if first is None:
+        break
+    with open(f"s3://bucket/part{part}.gz", "wb") as fout:
+        for row in chain([first], rows):
+            fout.write(row)
+            if fout.inner.tell() >= max_bytes:
+                break
+```
+
+The compressor holds back some data, so a file ends up slightly larger than `max_bytes`.
+Uncompressed local files have no `inner`, because `smart_open` returns the builtin file object for them.
+
 ## How to Specify the Request Payer (S3 only)
 
 Some public buckets require you to [pay for S3 requests for the data in the bucket](https://docs.aws.amazon.com/AmazonS3/latest/dev/RequesterPaysBuckets.html).

@@ -20,6 +20,7 @@ import wrapt
 if TYPE_CHECKING:
     from collections.abc import Callable
     from types import TracebackType
+    from typing import Self
 
 logger = logging.getLogger(__name__)
 
@@ -186,9 +187,18 @@ class FileLikeProxy(wrapt.ObjectProxy):
         super().__init__(outer)
         self.__inner = inner
 
-    def __enter__(self) -> Any:
-        """This explicit proxy method is only required for pylance ref #916."""
-        return self.__wrapped__.__enter__()
+    @property
+    def inner(self) -> Any:
+        """The binary stream below any compression and encoding.
+
+        For a compressed file, ``inner.tell()`` is the position in the compressed bytes.
+        """
+        return self.__inner
+
+    def __enter__(self) -> Self:
+        """Enter outer, but return the proxy, so that `inner` is available in the context."""
+        self.__wrapped__.__enter__()
+        return self
 
     def __exit__(
         self,
