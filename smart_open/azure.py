@@ -526,7 +526,11 @@ class Writer(io.BufferedIOBase):
         block_id = base64.b64encode(zero_padded_part_num.encode())
         self._current_part.seek(0)
         # the SDK accepts bytes block IDs at runtime even though its stubs say str
-        blob.stage_block(block_id, self._current_part.read(content_length))  # ty: ignore[invalid-argument-type]
+        try:
+            blob.stage_block(block_id, self._current_part.read(content_length))  # ty: ignore[invalid-argument-type]
+        except BaseException:
+            self.terminate()
+            raise
         self._block_list.append(
             azure.storage.blob.BlobBlock(block_id=block_id),  # ty: ignore[invalid-argument-type]
         )
@@ -643,12 +647,16 @@ class AppendWriter(io.BufferedIOBase):
         blob = self._blob
         assert blob is not None  # noqa: S101  # _upload_part is only called while the writer is open
         data = self._current_part.getvalue()
-        blob.upload_blob(
-            data=data,
-            blob_type=azure.storage.blob.BlobType.APPENDBLOB,
-            overwrite=False,
-            **self._blob_kwargs,
-        )
+        try:
+            blob.upload_blob(
+                data=data,
+                blob_type=azure.storage.blob.BlobType.APPENDBLOB,
+                overwrite=False,
+                **self._blob_kwargs,
+            )
+        except BaseException:
+            self.terminate()
+            raise
         self._current_part = io.BytesIO()
 
     def __exit__(

@@ -1300,3 +1300,28 @@ def test_seek_past_end(offset, whence):
         assert fin.tell() == len(content)
         assert fin.seek(-3, io.SEEK_CUR) == len(content) - 3
         assert fin.read() == b"789"
+
+
+@pytest.mark.parametrize(
+    ("writer_cls", "request_name", "stored"),
+    [
+        (smart_open.azure.Writer, "stage_block", []),
+        (smart_open.azure.AppendWriter, "upload_blob", [b"0123456789"]),
+    ],
+)
+def test_failed_part_closes_writer(writer_cls, request_name, stored):
+    """After a part fails in write(), close() (e.g. from __del__) must not commit or append anything."""
+    container = FakeBlobServiceClient(CONNECT_STR).create_container("c")
+    fout = writer_cls("c", "blob", container, min_part_size=10)
+    fout.write(b"0123456789")
+    with (
+        unittest.mock.patch.object(fout._blob, request_name, side_effect=OSError("boom")),
+        pytest.raises(OSError, match="boom"),
+    ):
+        fout.write(b"abcdefghij")
+    fout.close()
+    assert [
+        container.get_blob_client(name).download_blob().readall() for name in container.list_blobs()
+    ] == stored
+    with pytest.raises(ValueError, match="closed file"):
+        fout.write(b"more")
