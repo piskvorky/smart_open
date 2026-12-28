@@ -260,6 +260,13 @@ def open(  # noqa: C901, PLR0913  # legacy public API; refactor in a dedicated P
         msg = "mode 'x' is only supported for uncompressed local files"
         raise NotImplementedError(msg)
 
+    # compression_wrapper rejects these as well, but only after w+ emptied the file or a+ created it
+    infer = compression == so_compression.INFER_FROM_EXTENSION
+    extension = pathlib.Path(str(uri)).suffix.lower() if infer else compression
+    if "+" in mode and extension in so_compression.get_supported_extensions():
+        msg = f"transparent (de)compression unsupported for mode {binary_mode!r}"
+        raise ValueError(msg)
+
     binary = _open_binary_stream(uri, binary_mode, transport_params)
     name = getattr(binary, "name", None)
     # prefer the stream's own name; if it's not string-like (e.g. ftp socket fileno), fall back to uri
@@ -382,10 +389,6 @@ def _shortcut_open(  # noqa: PLR0913  # legacy internal helper; refactor in a de
 
     Returns:
         The opened file, or None if no shortcut is possible.
-
-    Raises:
-        ValueError: If a compressed local file is opened for writing or
-            appending in update mode.
     """
     if not isinstance(uri, str):
         return None
@@ -396,13 +399,10 @@ def _shortcut_open(  # noqa: PLR0913  # legacy internal helper; refactor in a de
 
     local_path = so_file.extract_local_path(uri)
     if compression == so_compression.INFER_FROM_EXTENSION:
-        compression = pathlib.Path(local_path).suffix.lower()
-    if compression in so_compression.get_supported_extensions():
-        # Opening the raw file in w+ or a+ would truncate or create it before
-        # compression_wrapper can reject the update mode.
-        if "+" in mode and ("w" in mode or "a" in mode):
-            msg = f"transparent (de)compression unsupported for mode {_get_binary_mode(mode)!r}"
-            raise ValueError(msg)
+        extension = pathlib.Path(local_path).suffix.lower()
+        if extension in so_compression.get_supported_extensions():
+            return None
+    elif compression != so_compression.NO_COMPRESSION:
         return None
 
     open_kwargs: dict[str, Any] = {}
