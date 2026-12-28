@@ -191,7 +191,8 @@ class FileLikeProxy(wrapt.ObjectProxy):
     def inner(self) -> Any:
         """The binary stream below any compression and encoding.
 
-        For a compressed file, ``inner.tell()`` is the position in the compressed bytes.
+        For a compressed file, ``inner.tell()`` is the position in the compressed bytes,
+        if the transport supports ``tell()``. HDFS, WebHDFS and FTP do not.
         """
         return self.__inner
 
