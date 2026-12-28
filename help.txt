@@ -444,6 +444,7 @@ FUNCTIONS
             * viewfs:///path/file
             * viewfs://host/path/file
             * s3://my_bucket/my_key
+            * s3://arn:aws:s3:us-west-2:123456789012:accesspoint/my-access-point/my_key
             * s3://my_key:my_secret@my_bucket/my_key
             * ssh://username@host/path/file
             * ssh://username@host//path/file
