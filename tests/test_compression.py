@@ -87,6 +87,24 @@ def test_open_explicit_compression_case_insensitive(compression, tmp_path):
     assert path.read_bytes() != payload
 
 
+def test_rejected_update_does_not_truncate_local_file(tmp_path):
+    """Inferring compression must not truncate the file on an invalid update."""
+    path = tmp_path / "file.GZ"
+    original = gzip.compress(plain)
+    path.write_bytes(original)
+    with pytest.raises(ValueError, match="unsupported for mode"):
+        smart_open.open(path, "w+b")
+    assert path.read_bytes() == original
+
+
+def test_rejected_update_does_not_create_local_file(tmp_path):
+    """Explicit compression must not create the file on an invalid update."""
+    path = tmp_path / "file.bin"
+    with pytest.raises(ValueError, match="unsupported for mode"):
+        smart_open.open(path, "a+", compression=".gz")
+    assert not path.exists()
+
+
 def test_open_registered_uppercase_extension(tmp_path, monkeypatch):
     """The extension passed to register_compressor also works as explicit compression."""
     monkeypatch.setattr(smart_open.compression, "_COMPRESSOR_REGISTRY", {})

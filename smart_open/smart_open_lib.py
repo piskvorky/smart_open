@@ -392,10 +392,13 @@ def _shortcut_open(  # noqa: PLR0913  # legacy internal helper; refactor in a de
 
     local_path = so_file.extract_local_path(uri)
     if compression == so_compression.INFER_FROM_EXTENSION:
-        extension = pathlib.Path(local_path).suffix.lower()
-        if extension in so_compression.get_supported_extensions():
-            return None
-    elif compression != so_compression.NO_COMPRESSION:
+        compression = pathlib.Path(local_path).suffix.lower()
+    if compression in so_compression.get_supported_extensions():
+        # Opening the raw file in w+ or a+ would truncate or create it before
+        # compression_wrapper can reject the update mode.
+        if "+" in mode and ("w" in mode or "a" in mode):
+            msg = f"transparent (de)compression unsupported for mode {_get_binary_mode(mode)!r}"
+            raise ValueError(msg)
         return None
 
     open_kwargs: dict[str, Any] = {}
