@@ -382,6 +382,10 @@ def _shortcut_open(  # noqa: PLR0913  # legacy internal helper; refactor in a de
 
     Returns:
         The opened file, or None if no shortcut is possible.
+
+    Raises:
+        ValueError: If a compressed local file is opened for writing or
+            appending in update mode.
     """
     if not isinstance(uri, str):
         return None
