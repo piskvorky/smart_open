@@ -100,7 +100,10 @@ _ERROR_CLASSES = {
 _VERSION_ID_RE = re.compile(r"(?P<sep>[?&])versionId=(?P<value>[^&]*)")
 
 # Matches the access point ARNs that botocore accepts as a bucket, which can contain slashes.
-_ACCESS_POINT_ARN_RE = re.compile(r"arn:aws[^/]*:(?:outpost/[^:/]+[:/])?accesspoint[:/][^:/]+")
+# The fields are arn:partition:service:region:account:resource.
+_ACCESS_POINT_ARN_RE = re.compile(
+    r"arn:aws[^:/]*:[^:/]+:[^:/]*:[^:/]*:(?:outpost[:/][^:/]+[:/])?accesspoint[:/][^:/]+"
+)
 
 
 class _S3Uri(TypedDict):

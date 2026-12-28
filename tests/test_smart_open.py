@@ -307,7 +307,10 @@ class ParseUriTest(unittest.TestCase):
             "arn:aws-us-gov:s3:us-gov-west-1:123456789012:accesspoint/my-ap",
             "arn:aws:s3::123456789012:accesspoint/mfzwi23gnjvgw.mrap",
             "arn:aws:s3-object-lambda:us-west-2:123456789012:accesspoint/my-ap",
+            "arn:aws:s3:us-west-2:123456789012:accesspoint:accesspoint",
             "arn:aws:s3-outposts:us-west-2:123456789012:outpost/op-01ac5d28a6a232904/accesspoint/my-ap",
+            "arn:aws:s3-outposts:us-west-2:123456789012:outpost:op-01ac5d28a6a232904/accesspoint/my-ap",
+            "arn:aws:s3-outposts:us-west-2:123456789012:outpost:op-01ac5d28a6a232904:accesspoint:my-ap",
         ):
             for key in ("mykey", "mydir/my:key", "mydir/my@key"):
                 parsed_uri = smart_open.parse_uri(f"s3://{arn}/{key}")
