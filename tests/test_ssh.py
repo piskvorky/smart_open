@@ -28,6 +28,14 @@ def mock_ssh(func):
     return mock.patch("paramiko.SSHClient.get_transport")(mock.patch("paramiko.SSHClient.connect")(wrapper))
 
 
+@mock_ssh
+def test_rejected_update_does_not_open_remote_file(mock_connect, get_transport):  # noqa: ARG001  # injected by mock_ssh
+    """A compressed update must fail before SFTP truncates or creates the file."""
+    with pytest.raises(ValueError, match="unsupported for mode"):
+        smart_open.open("ssh://user@some-host/path/file.gz", "w+b")
+    get_transport.return_value.open_sftp_client.return_value.open.assert_not_called()
+
+
 class _HelloSFTP(paramiko.SFTPServerInterface):
     """Serves /hello.txt and nothing else."""
 

@@ -260,6 +260,13 @@ def open(  # noqa: C901, PLR0913  # legacy public API; refactor in a dedicated P
         msg = "mode 'x' is only supported for uncompressed local files"
         raise NotImplementedError(msg)
 
+    # compression_wrapper rejects these as well, but only after w+ emptied the file or a+ created it
+    infer = compression == so_compression.INFER_FROM_EXTENSION
+    extension = pathlib.Path(str(uri)).suffix.lower() if infer else compression
+    if "+" in mode and extension in so_compression.get_supported_extensions():
+        msg = f"transparent (de)compression unsupported for mode {binary_mode!r}"
+        raise ValueError(msg)
+
     binary = _open_binary_stream(uri, binary_mode, transport_params)
     name = getattr(binary, "name", None)
     # prefer the stream's own name; if it's not string-like (e.g. ftp socket fileno), fall back to uri
