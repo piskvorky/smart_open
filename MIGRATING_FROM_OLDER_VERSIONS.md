@@ -114,6 +114,22 @@ The first two are subclasses of `OSError`:
 For the S3 error code, for example `PreconditionFailed`, read `error.backend_error.response['Error']['Code']`.
 Connection errors and timeouts still raise the exceptions of botocore.
 
+## Incomplete FTP downloads raise
+
+Tracked in [#1085](https://github.com/piskvorky/smart_open/pull/1085).
+When an FTP or FTPS download broke off, smart_open used to return the bytes received so far without an error.
+Now reading to the end of the file raises one of `ftplib.all_errors`, like `ftplib` itself.
+Closing a file before its end still raises nothing.
+Two kinds of complete downloads can now fail as well:
+
+- An FTPS server that does not end the TLS stream raises `ssl.SSLError`, because the file could have been cut off.
+- If a firewall drops the idle control connection during a long download, the server's confirmation never arrives, and smart_open waits for it forever by default. Set a timeout to get a `TimeoutError` instead:
+
+```diff
+- fin = smart_open.open('ftp://user@host/file')
++ fin = smart_open.open('ftp://user@host/file', transport_params={'timeout': 60})
+```
+
 ## An invalid mode raises `ValueError`
 
 Tracked in [#1072](https://github.com/piskvorky/smart_open/pull/1072) and [#1076](https://github.com/piskvorky/smart_open/pull/1076).

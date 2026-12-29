@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import io
 import logging
 import ssl
 import types
@@ -20,6 +21,8 @@ from typing import IO, TYPE_CHECKING, Any, TypedDict, cast
 from smart_open.utils import check_kwargs, safe_urlsplit
 
 if TYPE_CHECKING:
+    from _typeshed import WriteableBuffer
+
     from smart_open._typing import TransportParams
 
 logger = logging.getLogger(__name__)
@@ -122,6 +125,63 @@ def _connect(  # noqa: PLR0913  # legacy internal helper; refactor in a dedicate
     return ftp
 
 
+class _RawDownload(io.RawIOBase):
+    """Reads a download, and checks at EOF that the server sent all of it (like ftplib.retrbinary).
+
+    The data connection closing is all that marks the end of the file, and it also closes when
+    the transfer breaks off. Only the reply on the control connection tells the two apart.
+    """
+
+    def __init__(self, raw: io.RawIOBase, data_socket: Any, conn: FTP | FTP_TLS) -> None:
+        self._raw: Any = raw
+        self._data_socket = data_socket
+        self._conn = conn
+        self._complete = False
+        self._error: Exception | None = None
+
+    @property
+    def name(self) -> Any:
+        """The name of the socket file, which is its file descriptor."""
+        return self._raw.name
+
+    def fileno(self) -> int:
+        """Return the file descriptor of the data connection."""
+        return self._raw.fileno()
+
+    def readable(self) -> bool:
+        """Return True; this stream is only for reading."""
+        return True
+
+    def readinto(self, b: WriteableBuffer) -> int | None:
+        """Read into `b`, and raise at EOF when the transfer did not complete."""
+        if self._error is not None:  # keep raising, so a retried read does not pass for EOF
+            raise self._error
+        if self._complete:
+            return 0
+        size = self._raw.readinto(b)
+        if size == 0 and memoryview(b).nbytes:
+            try:
+                if isinstance(self._data_socket, ssl.SSLSocket):
+                    self._data_socket.unwrap()  # raises when the peer did not end the TLS stream
+                # some servers send the reply only after the client has closed the data connection
+                self._raw.close()
+                self._data_socket.close()
+                self._conn.voidresp()
+            except Exception as err:
+                self._error = err
+                raise
+            self._complete = True
+        return size
+
+    def close(self) -> None:
+        """Close the socket file."""
+        if not self.closed:
+            try:
+                self._raw.close()
+            finally:
+                super().close()
+
+
 def open(  # noqa: PLR0913  # legacy public API; refactor in a dedicated PR
     path: str | None,
     mode: str = "rb",
@@ -155,6 +215,10 @@ def open(  # noqa: PLR0913  # legacy public API; refactor in a dedicated PR
     Raises:
         ValueError: If `host` or `user` is not specified.
         NotImplementedError: If `mode` is not supported.
+
+    Note:
+        Reading up to the end of the file raises an exception from `ftplib.all_errors`
+        when the server did not complete the transfer.
     """
     if not host:
         msg = "you must specify the host to connect to"
@@ -178,14 +242,19 @@ def open(  # noqa: PLR0913  # legacy public API; refactor in a dedicated PR
         conn.voidcmd("TYPE I")
         socket = conn.transfercmd(f"{ftp_mode} {path}")
         cleanup.pop_all()
-    fobj: Any = socket.makefile(cast("Any", file_obj_mode))
+    fobj: Any
+    if ftp_mode == "RETR":
+        raw = _RawDownload(socket.makefile("rb", buffering=0), socket, conn)
+        fobj = cast("Any", io.BufferedReader(raw))
+    else:
+        fobj = socket.makefile(cast("Any", file_obj_mode))
 
     def full_close(self: Any) -> None:
         if self.closed:
             return
         try:
             self.orig_close()
-            # a reader closed before EOF gets a 426 reply, so only check uploads (like ftplib.storbinary)
+            # uploads are checked here (like ftplib.storbinary) and downloads at EOF, as closing before EOF gets a 426
             if ftp_mode != "RETR":
                 if isinstance(self.socket, ssl.SSLSocket):
                     self.socket.unwrap()
