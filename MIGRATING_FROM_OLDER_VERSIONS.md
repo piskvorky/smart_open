@@ -52,6 +52,17 @@ Use the name of the client's blob:
 + fin = smart_open.open(f'azure://container/{blob_client.blob_name}', transport_params={'client': blob_client})
 ```
 
+## Azure reads raise when the blob changes in between
+
+Tracked in [#1086](https://github.com/piskvorky/smart_open/pull/1086).
+Blobs that nobody writes to while you read them need no change.
+smart_open downloads a blob in several requests, so when it was replaced in between, you got the start of the old version and the rest of the new one, without an error.
+Now reading on raises `azure.core.exceptions.ResourceModifiedError`.
+Every write to the blob counts, also new metadata or the same content uploaded again.
+Only append blobs, such as logs, are not checked between the requests, because their existing bytes never change.
+To read the current version, open the blob again.
+To keep reading one version of a blob that changes often, pass the `BlobClient` of a snapshot as the `client`.
+
 ## HDFS URIs need an absolute path
 
 Tracked in [#1039](https://github.com/piskvorky/smart_open/pull/1039).
