@@ -20,7 +20,7 @@ from typing import IO, Any, TypeAlias
 FileObj: TypeAlias = IO[Any]
 """A binary or text file-like object, as returned by :func:`smart_open.open`."""
 
-Uri: TypeAlias = str | os.PathLike[str] | int | IO[bytes]
+Uri: TypeAlias = str | os.PathLike[str] | int
 """Anything :func:`smart_open.open` accepts as its first argument."""
 
 TransportParams: TypeAlias = dict[str, Any]

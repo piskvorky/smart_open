@@ -232,6 +232,30 @@ def test_readline_across_refills(chunk_size):
     assert [buf.readline(fill=functools.partial(buf.fill, source)) for _ in lines] == lines
 
 
+def test_readline_search_limit():
+    """Search only the bytes readline can return, including after a refill."""
+    searches = []
+
+    class TrackedBytes(bytearray):
+        def find(self, sub, start=0, end=None):
+            searches.append(self[start:end])
+            return super().find(sub, start, end)
+
+    source = io.BytesIO(b"abcdefghi\n")
+    buf = smart_open.bytebuffer.ByteBuffer(5)
+
+    def fill():
+        buf.fill(source)
+        buf._bytes = TrackedBytes(buf._bytes)
+
+    fill()
+    assert buf.read(1) == b"a"
+    assert buf.readline(2, fill) == b"bc"
+    assert buf.readline(4, fill) == b"defg"
+    assert searches == [b"bc", b"de", b"fg"]
+    assert buf.peek() == b"hi\n"
+
+
 @pytest.mark.parametrize("method", ["read", "peek"])
 @pytest.mark.parametrize("extra", [None, 0, 1])
 def test_whole_buffer_is_copied_once(method, extra):
