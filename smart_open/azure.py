@@ -12,7 +12,8 @@ from __future__ import annotations
 import base64
 import io
 import logging
-from typing import TYPE_CHECKING, Any, TypedDict, cast
+import urllib.parse
+from typing import TYPE_CHECKING, Any, NotRequired, TypedDict, cast
 
 import smart_open.bytebuffer
 import smart_open.constants
@@ -44,8 +45,8 @@ logger = logging.getLogger(__name__)
 _BINARY_TYPES = (bytes, bytearray, memoryview)
 """Allowed binary buffer types for writing to the underlying Azure Blob Storage stream"""
 
-SCHEME = "azure"
-"""Supported scheme for Azure Blob Storage in smart_open endpoint URL"""
+SCHEMES = ("azure", "wasb", "wasbs", "abfs", "abfss")
+"""Supported schemes for Azure Blob Storage, the last four use the URI format of Hadoop"""
 
 _DEFAULT_MIN_PART_SIZE = 64 * 1024**2
 """Default minimum part size for Azure Cloud Storage multipart uploads is 64MB"""
@@ -63,30 +64,51 @@ class _AzureUri(TypedDict):
     scheme: str
     container_id: str
     blob_id: str
+    account_host: NotRequired[str | None]
 
 
 def parse_uri(uri_as_string: str) -> _AzureUri:
-    """Parse an ``azure://`` URI into its container and blob components."""
+    """Parse an Azure URI into its container, blob and optional account host."""
     sr = smart_open.utils.safe_urlsplit(uri_as_string)
-    assert sr.scheme == SCHEME  # noqa: S101  # internal precondition; misuse should crash loudly
-    first = sr.netloc
-    second = sr.path.lstrip("/")
+    assert sr.scheme in SCHEMES  # noqa: S101  # internal precondition; misuse should crash loudly
+    blob_id = sr.path.lstrip("/")
 
-    # https://docs.microsoft.com/en-us/rest/api/storageservices/working-with-the-root-container
-    if not second:
-        container_id = "$root"
-        blob_id = first
-    else:
-        container_id = first
-        blob_id = second
+    if sr.scheme == "azure":
+        # https://docs.microsoft.com/en-us/rest/api/storageservices/working-with-the-root-container
+        container_id, blob_id = (sr.netloc, blob_id) if blob_id else ("$root", sr.netloc)
+        return {"scheme": sr.scheme, "container_id": container_id, "blob_id": blob_id}
 
-    return {"scheme": SCHEME, "container_id": container_id, "blob_id": blob_id}
+    container_id, at, account_host = sr.netloc.partition("@")
+    if not (container_id and blob_id) or (at and not account_host):
+        msg = f"invalid Azure URI, expected {sr.scheme}://container@account_host/path: {uri_as_string!r}"
+        raise ValueError(msg)
+    return {
+        "scheme": sr.scheme,
+        "container_id": container_id,
+        "blob_id": blob_id,
+        "account_host": account_host.lower() or None,
+    }
+
+
+def _check_account(parsed_uri: _AzureUri, client: _AzureClient) -> None:
+    """Refuse a client for another account than the one in the URI, or without TLS for a secure scheme."""
+    endpoint = urllib.parse.urlsplit(client.url)
+    if parsed_uri["scheme"] in ("wasbs", "abfss") and endpoint.scheme != "https":
+        msg = f"{parsed_uri['scheme']}:// requires a client with an https URL"
+        raise ValueError(msg)
+    # the dfs endpoint serves the same account as the blob endpoint, which the client uses
+    host = (parsed_uri.get("account_host") or "").replace(".dfs.", ".blob.", 1)
+    if host and host != endpoint.hostname:
+        msg = f"client for {endpoint.hostname!r} doesn't match account {host!r} in the URI"
+        raise ValueError(msg)
 
 
 def open_uri(uri: str, mode: str, transport_params: TransportParams) -> io.BufferedIOBase:
     """Open an Azure Blob Storage URI using the given mode and transport params."""
     parsed_uri = parse_uri(uri)
     kwargs = smart_open.utils.check_kwargs(open, transport_params)
+    if parsed_uri["scheme"] != "azure" and kwargs.get("client"):
+        _check_account(parsed_uri, kwargs["client"])
     return open(parsed_uri["container_id"], parsed_uri["blob_id"], mode, **kwargs)
 
 
@@ -168,6 +190,9 @@ def _get_blob_client(
 
     if hasattr(obj, "get_blob_client"):
         obj = obj.get_blob_client(blob)
+    elif obj.blob_name != blob:
+        msg = f"Client for {obj.blob_name!r} doesn't match blob {blob!r}"
+        raise ValueError(msg)
 
     return cast("azure.storage.blob.BlobClient", obj)
 

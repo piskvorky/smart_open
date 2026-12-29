@@ -46,7 +46,7 @@ FUNCTIONS
         The URI may also be one of:
 
         - an instance of the pathlib.Path class
-        - a stream (anything that implements io.IOBase-like functionality)
+        - an integer file descriptor
 
         Args:
             uri: The object to open.
@@ -89,8 +89,8 @@ FUNCTIONS
 
         Transports:
 
-            azure (smart_open/azure.py)
-            ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+            azure/wasb/wasbs/abfs/abfss (smart_open/azure.py)
+            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
             Implements file-like objects for reading and writing to/from Azure Blob Storage.
 
             container_id:
@@ -407,6 +407,10 @@ FUNCTIONS
         Schemes:
 
             * azure
+            * wasb
+            * wasbs
+            * abfs
+            * abfss
             * file
             * ftp
             * ftps
