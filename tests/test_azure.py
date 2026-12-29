@@ -68,6 +68,7 @@ class FakeBlobClient:
         self._staged_contents = {}
         self._blob_type = None
         self._exists = False
+        self._version = 0
 
     def commit_block_list(self, block_list, metadata=None):
         """Commit block list."""
@@ -85,8 +86,20 @@ class FakeBlobClient:
         """Delete blob."""
         self._container_client.delete_blob(self)
 
-    def download_blob(self, offset=None, length=None, max_concurrency=1, decompress=True):  # noqa: FBT002  # SDK signature
+    def download_blob(  # noqa: PLR0913  # SDK signature
+        self,
+        offset=None,
+        length=None,
+        max_concurrency=1,
+        decompress=True,  # noqa: FBT002  # SDK signature
+        *,
+        etag=None,
+        match_condition=None,
+    ):
         """Download blob, decoding the requested range by its Content-Encoding like the SDK does."""
+        if match_condition == azure.core.MatchConditions.IfNotModified and etag != self._etag:
+            msg = "The condition specified using HTTP conditional header(s) is not met."
+            raise azure.core.exceptions.ResourceModifiedError(msg)
         self.__contents.seek(offset or 0)
         data = self.__contents.read(length)
         content_settings = self.metadata.get("content_settings")
@@ -99,15 +112,20 @@ class FakeBlobClient:
         if not self._exists:
             msg = "The specified blob does not exist."
             raise azure.core.exceptions.ResourceNotFoundError(msg)
-        return self.metadata
+        return {**self.metadata, "etag": self._etag}
+
+    @property
+    def _etag(self):
+        return f'"{self._version}"'
 
     def get_block_list(self, block_list_type: Literal["all", "uncommitted", "committed"] = "committed"):
         """Returns a tuple of two lists - committed and uncommitted blocks."""
         return [], list(self._staged_contents.keys())
 
     def set_blob_metadata(self, metadata):
-        """Set blob metadata."""
+        """Set blob metadata, which changes the ETag like any other write."""
         self.metadata = metadata
+        self._version += 1
 
     def stage_block(self, block_id, data):
         """Simulates API call to stage a block of data."""
@@ -1300,6 +1318,26 @@ def test_seek_past_end(offset, whence):
         assert fin.tell() == len(content)
         assert fin.seek(-3, io.SEEK_CUR) == len(content) - 3
         assert fin.read() == b"789"
+
+
+@pytest.mark.parametrize("replacement", [b"abcdefghij", b"abc", b"abcdefghijklmno"])
+@pytest.mark.parametrize("offset", [None, 5])
+def test_replaced_blob_raises(replacement, offset):
+    """Raise when the blob is replaced while reading, instead of mixing the bytes of both versions."""
+    client = FakeBlobServiceClient("https://account.blob.core.windows.net")
+    container = client.create_container("container")
+    container.upload_blob("blob", b"0123456789")
+    transport_params = {"client": client, "buffer_size": 4}
+    with smart_open.open("azure://container/blob", "rb", transport_params=transport_params) as fin:
+        assert fin.read(4) == b"0123"
+        container.get_blob_client("blob").upload_blob(replacement)
+        if offset is not None:
+            fin.seek(offset)
+        for _ in range(2):  # a second read must not pass for EOF
+            with pytest.raises(azure.core.exceptions.ResourceModifiedError):
+                fin.read()
+    with smart_open.open("azure://container/blob", "rb", transport_params=transport_params) as fin:
+        assert fin.read() == replacement
 
 
 @pytest.mark.parametrize(
