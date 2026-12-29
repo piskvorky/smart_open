@@ -89,8 +89,8 @@ FUNCTIONS
 
         Transports:
 
-            azure (smart_open/azure.py)
-            ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+            azure/wasb/wasbs/abfs/abfss (smart_open/azure.py)
+            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
             Implements file-like objects for reading and writing to/from Azure Blob Storage.
 
             container_id:
@@ -407,6 +407,10 @@ FUNCTIONS
         Schemes:
 
             * azure
+            * wasb
+            * wasbs
+            * abfs
+            * abfss
             * file
             * ftp
             * ftps

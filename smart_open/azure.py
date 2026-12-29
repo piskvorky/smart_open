@@ -12,7 +12,9 @@ from __future__ import annotations
 import base64
 import io
 import logging
-from typing import TYPE_CHECKING, Any, TypedDict, cast
+import re
+from typing import TYPE_CHECKING, Any, NotRequired, TypedDict, cast
+from urllib.parse import urlsplit
 
 import smart_open.bytebuffer
 import smart_open.constants
@@ -44,7 +46,10 @@ _BINARY_TYPES = (bytes, bytearray, memoryview)
 """Allowed binary buffer types for writing to the underlying Azure Blob Storage stream"""
 
 SCHEME = "azure"
-"""Supported scheme for Azure Blob Storage in smart_open endpoint URL"""
+"""Original Azure Blob Storage scheme."""
+
+SCHEMES = (SCHEME, "wasb", "wasbs", "abfs", "abfss")
+"""Azure Blob Storage and Hadoop filesystem URI schemes."""
 
 _DEFAULT_MIN_PART_SIZE = 64 * 1024**2
 """Default minimum part size for Azure Cloud Storage multipart uploads is 64MB"""
@@ -62,30 +67,67 @@ class _AzureUri(TypedDict):
     scheme: str
     container_id: str
     blob_id: str
+    account_host: NotRequired[str | None]
 
 
 def parse_uri(uri_as_string: str) -> _AzureUri:
-    """Parse an ``azure://`` URI into its container and blob components."""
+    """Parse an Azure URI into its container, blob and optional Hadoop account host."""
     sr = smart_open.utils.safe_urlsplit(uri_as_string)
-    assert sr.scheme == SCHEME  # noqa: S101  # internal precondition; misuse should crash loudly
-    first = sr.netloc
-    second = sr.path.lstrip("/")
+    assert sr.scheme in SCHEMES  # noqa: S101  # internal precondition; misuse should crash loudly
+    authority = sr.netloc
+    path = sr.path.lstrip("/")
+
+    if sr.scheme != SCHEME:
+        container, separator, host = authority.partition("@")
+        if not container or not path or ":" in container:
+            msg = "Hadoop Azure URIs require a container and blob path"
+            raise ValueError(msg)
+        if separator:
+            service = "dfs" if sr.scheme.startswith("abfs") else "blob"
+            if not re.fullmatch(rf"[a-z0-9]+\.{service}\.[a-z0-9-]+(?:\.[a-z0-9-]+)*", host.lower()):
+                msg = f"Invalid account host for {sr.scheme} URI"
+                raise ValueError(msg)
+        return {
+            "scheme": sr.scheme,
+            "container_id": container,
+            "blob_id": path,
+            "account_host": host.lower() or None,
+        }
 
     # https://docs.microsoft.com/en-us/rest/api/storageservices/working-with-the-root-container
-    if not second:
-        container_id = "$root"
-        blob_id = first
-    else:
-        container_id = first
-        blob_id = second
+    if not path:
+        return {"scheme": SCHEME, "container_id": "$root", "blob_id": authority}
+    return {"scheme": SCHEME, "container_id": authority, "blob_id": path}
 
-    return {"scheme": SCHEME, "container_id": container_id, "blob_id": blob_id}
+
+def _check_hadoop_client(parsed: _AzureUri, client: _AzureClient) -> None:
+    """Check the requested destination without changing the caller's Blob client."""
+    scheme = parsed["scheme"]
+    endpoint = urlsplit(getattr(client, "url", ""))
+    if scheme in {"wasbs", "abfss"} and endpoint.scheme != "https":
+        msg = f"{scheme} requires an HTTPS Azure Blob client"
+        raise ValueError(msg)
+
+    host = parsed.get("account_host")
+    if host is not None:
+        # ABFS names the DFS endpoint of the same storage account.
+        if scheme.startswith("abfs"):
+            host = host.replace(".dfs.", ".blob.", 1)
+        if endpoint.hostname != host:
+            msg = "Azure client does not match the account in the URI"
+            raise ValueError(msg)
+    if getattr(client, "blob_name", parsed["blob_id"]) != parsed["blob_id"]:
+        msg = "Azure client does not match the blob in the URI"
+        raise ValueError(msg)
 
 
 def open_uri(uri: str, mode: str, transport_params: TransportParams) -> io.BufferedIOBase:
     """Open an Azure Blob Storage URI using the given mode and transport params."""
     parsed_uri = parse_uri(uri)
     kwargs = smart_open.utils.check_kwargs(open, transport_params)
+    client = kwargs.get("client")
+    if client is not None and parsed_uri["scheme"] != SCHEME:
+        _check_hadoop_client(parsed_uri, client)
     return open(parsed_uri["container_id"], parsed_uri["blob_id"], mode, **kwargs)
 
 
