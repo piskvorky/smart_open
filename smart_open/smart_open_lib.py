@@ -144,7 +144,7 @@ def open(  # noqa: C901, PLR0913  # legacy public API; refactor in a dedicated P
     The URI may also be one of:
 
     - an instance of the pathlib.Path class
-    - a stream (anything that implements io.IOBase-like functionality)
+    - an integer file descriptor
 
     Args:
         uri: The object to open.
