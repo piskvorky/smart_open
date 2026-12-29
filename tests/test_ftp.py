@@ -73,6 +73,56 @@ def test_failed_upload_reply_raises_on_close(monkeypatch, mode):
     connection.close.assert_called_once()
 
 
+def _open_download(monkeypatch, data, **voidresp):
+    """Open a download of which the server sends `data` before it closes the data connection."""
+    connection = Mock()
+    connection.voidresp = Mock(**voidresp)
+    connection.transfercmd.return_value, peer = socket.socketpair()
+    with peer:
+        peer.sendall(data)
+    monkeypatch.setattr(smart_open.ftp, "_connect", Mock(return_value=connection))
+    return smart_open.ftp.open("file", "rb", host="host", user="user"), connection
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ftplib.error_temp("426 Connection closed; transfer aborted."),  # noqa: S321  # constructing a test exception
+        EOFError(),  # the control connection is gone too
+    ],
+)
+def test_incomplete_download_raises(monkeypatch, error):
+    """Raise at EOF when the server reports a broken off transfer, instead of returning part of the file."""
+    fin, connection = _open_download(monkeypatch, b"part", side_effect=error)
+    with fin:
+        with pytest.raises(type(error)):
+            fin.read()
+        with pytest.raises(type(error)):  # a second read must not pass for EOF
+            fin.read()
+    connection.voidresp.assert_called_once()
+    connection.close.assert_called_once()
+
+
+def test_complete_download_checks_reply_once(monkeypatch):
+    """Read the final reply a single time, however often the caller reads at EOF."""
+    fin, connection = _open_download(monkeypatch, b"one\ntwo\n")
+    with fin:
+        assert list(fin) == [b"one\n", b"two\n"]
+        assert fin.read() == b""
+        assert fin.read(1) == b""
+    connection.voidresp.assert_called_once()
+
+
+def test_download_closed_before_eof_does_not_raise(monkeypatch):
+    """Let the caller stop early, which the server also reports as an aborted transfer."""
+    error = ftplib.error_temp("426 Connection closed; transfer aborted.")  # noqa: S321  # constructing a test exception
+    fin, connection = _open_download(monkeypatch, b"one\ntwo\n", side_effect=error)
+    with fin:
+        assert fin.readline() == b"one\n"
+    connection.voidresp.assert_not_called()
+    connection.close.assert_called_once()
+
+
 def test_supported_transport_params_do_not_warn(monkeypatch, caplog):
     """Pass the documented parameters to the FTP client without logging that they are ignored."""
     ftp_client = Mock()
