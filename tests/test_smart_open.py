@@ -485,13 +485,14 @@ def test_unbuffered_pathlib_write(tmp_path):
         assert path.read_bytes() == b"hello"
 
 
-@pytest.mark.skipif(os.name != "nt", reason="requires native Windows filesystem paths")
+@pytest.mark.parametrize("scheme", ["file", "FiLe"])
 @pytest.mark.parametrize("extension", ["", ".gz"])
-def test_windows_file_uri(tmp_path, extension):
-    """Open native Windows file URIs through the shortcut and compression paths."""
-    path = tmp_path / f"data{extension}"
+def test_local_file_uri(tmp_path, extension, scheme):
+    """Open file URIs through both paths without changing the case of the file name."""
+    path = tmp_path / f"Data{extension}"
     path.write_bytes(gzip.compress(SAMPLE_BYTES) if extension else SAMPLE_BYTES)
-    with smart_open.open(path.as_uri(), "rb") as stream:
+    uri = path.as_uri().replace("file:", f"{scheme}:", 1)
+    with smart_open.open(uri, "rb") as stream:
         assert stream.read() == SAMPLE_BYTES
 
 

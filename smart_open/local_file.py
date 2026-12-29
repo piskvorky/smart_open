@@ -50,8 +50,9 @@ def open_uri(uri_as_string: str, mode: str, transport_params: TransportParams) -
 
 def extract_local_path(uri_as_string: str) -> str:
     """Return the user-expanded local filesystem path from `uri_as_string`."""
-    if uri_as_string.startswith("file://"):
-        local_path = uri_as_string.replace("file://", "", 1)
+    prefix = f"{SCHEME}://"
+    if uri_as_string[: len(prefix)].lower() == prefix:
+        local_path = uri_as_string[len(prefix) :]
         if os.name == "nt" and local_path.startswith("/") and os.path.splitdrive(local_path[1:])[0]:
             local_path = local_path[1:]
     else:
