@@ -132,7 +132,7 @@ class _RawDownload(io.RawIOBase):
     the transfer breaks off. Only the reply on the control connection tells the two apart.
     """
 
-    def __init__(self, raw: IO[bytes], data_socket: Any, conn: FTP | FTP_TLS) -> None:
+    def __init__(self, raw: io.RawIOBase, data_socket: Any, conn: FTP | FTP_TLS) -> None:
         self._raw: Any = raw
         self._data_socket = data_socket
         self._conn = conn
@@ -163,6 +163,9 @@ class _RawDownload(io.RawIOBase):
             try:
                 if isinstance(self._data_socket, ssl.SSLSocket):
                     self._data_socket.unwrap()  # raises when the peer did not end the TLS stream
+                # some servers send the reply only after the client has closed the data connection
+                self._raw.close()
+                self._data_socket.close()
                 self._conn.voidresp()
             except Exception as err:
                 self._error = err
@@ -241,7 +244,8 @@ def open(  # noqa: PLR0913  # legacy public API; refactor in a dedicated PR
         cleanup.pop_all()
     fobj: Any
     if ftp_mode == "RETR":
-        fobj = io.BufferedReader(_RawDownload(socket.makefile("rb", buffering=0), socket, conn))
+        raw = _RawDownload(socket.makefile("rb", buffering=0), socket, conn)
+        fobj = cast("Any", io.BufferedReader(raw))
     else:
         fobj = socket.makefile(cast("Any", file_obj_mode))
 

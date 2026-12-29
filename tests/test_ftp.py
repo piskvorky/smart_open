@@ -113,6 +113,21 @@ def test_complete_download_checks_reply_once(monkeypatch):
     connection.voidresp.assert_called_once()
 
 
+def test_download_closes_data_connection_before_reply(monkeypatch):
+    """Some servers, e.g. ProFTPD, send the reply only after the client has closed the data connection."""
+    connection = Mock()
+    connection.transfercmd.return_value, peer = socket.socketpair()
+    monkeypatch.setattr(smart_open.ftp, "_connect", Mock(return_value=connection))
+    with peer:
+        peer.settimeout(5)
+        peer.sendall(b"data")
+        peer.shutdown(socket.SHUT_WR)
+        connection.voidresp.side_effect = lambda: peer.recv(1)  # times out while the connection is open
+        with smart_open.ftp.open("file", "rb", host="host", user="user") as fin:
+            assert fin.read() == b"data"
+    connection.voidresp.assert_called_once()
+
+
 def test_download_closed_before_eof_does_not_raise(monkeypatch):
     """Let the caller stop early, which the server also reports as an aborted transfer."""
     error = ftplib.error_temp("426 Connection closed; transfer aborted.")  # noqa: S321  # constructing a test exception
