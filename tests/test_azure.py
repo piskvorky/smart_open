@@ -292,7 +292,7 @@ class FakeBlobServiceClient:
     # From Azure's BlobServiceClient API
     # https://docs.microsoft.com/fr-fr/python/api/azure-storage-blob/azure.storage.blob.blobserviceclient?view=azure-python
     def __init__(self, account_url, credential=None, **kwargs):
-        self._account_url = account_url
+        self.url = account_url
         self._credential = credential
 
         self.__container_clients = OrderedDict()
@@ -1325,3 +1325,73 @@ def test_failed_part_closes_writer(writer_cls, request_name, stored):
     ] == stored
     with pytest.raises(ValueError, match="closed file"):
         fout.write(b"more")
+
+
+@pytest.mark.parametrize(
+    ("scheme", "endpoint"),
+    [("wasb", "blob"), ("wasbs", "blob"), ("abfs", "dfs"), ("abfss", "dfs"), ("abfss", "blob")],
+)
+def test_hadoop_azure_uri(scheme, endpoint):
+    """Resolve both short and account-qualified URIs through the supplied Blob client."""
+    client = FakeBlobServiceClient("https://account.blob.core.windows.net")
+    client.create_container("data")
+    params = {"client": client}
+    path = "folder/a?b#c.txt"
+    short = f"{scheme}://data/{path}"
+    qualified = f"{scheme}://data@account.{endpoint}.core.windows.net/{path}"
+    parsed = smart_open.parse_uri(qualified)
+    assert parsed.scheme == scheme
+    assert parsed.container_id == "data"
+    assert parsed.blob_id == path
+    assert parsed.account_host == f"account.{endpoint}.core.windows.net"
+
+    with smart_open.open(short, "wb", transport_params=params) as stream:
+        stream.write(b"contents")
+    with smart_open.open(qualified, "rb", transport_params=params) as stream:
+        assert stream.read() == b"contents"
+
+
+@pytest.mark.parametrize("scheme", ["wasbs", "abfss"])
+def test_secure_azure_uri_requires_https(scheme):
+    """Reject a plain HTTP client before opening a blob."""
+    client = azure.storage.blob.BlobServiceClient("http://account.blob.core.windows.net")
+    with pytest.raises(ValueError, match="https URL"):
+        smart_open.open(f"{scheme}://data/file", "wb", transport_params={"client": client})
+
+
+@pytest.mark.parametrize("kind", ["service", "container", "blob"])
+def test_hadoop_azure_wrong_account(kind):
+    """Do not silently read or write the same path on a different account."""
+    service = azure.storage.blob.BlobServiceClient("https://other.blob.core.windows.net")
+    clients = {
+        "service": service,
+        "container": service.get_container_client("data"),
+        "blob": service.get_blob_client("data", "file"),
+    }
+    uri = "abfss://data@account.dfs.core.windows.net/file"
+    with pytest.raises(ValueError, match="account"):
+        smart_open.open(uri, "wb", transport_params={"client": clients[kind]})
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "wasb:///file",
+        "wasb://data",
+        "abfs://data@/file",
+        "abfss://@account.dfs.core.windows.net/file",
+        "wasbs://data@account.blob.core.windows.net/",
+    ],
+)
+def test_invalid_hadoop_azure_uri(uri):
+    """A Hadoop URI requires a container and a path, and an account after the @."""
+    with pytest.raises(ValueError, match="invalid Azure URI"):
+        smart_open.parse_uri(uri)
+
+
+@pytest.mark.parametrize("scheme", ["azure", "wasbs"])
+def test_blob_client_for_another_blob(scheme):
+    """A bound BlobClient must point to the requested blob."""
+    client = azure.storage.blob.BlobClient("https://account.blob.core.windows.net", "data", "other")
+    with pytest.raises(ValueError, match="doesn't match blob"):
+        smart_open.open(f"{scheme}://data/file", "wb", transport_params={"client": client})
