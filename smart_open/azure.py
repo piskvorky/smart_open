@@ -12,9 +12,8 @@ from __future__ import annotations
 import base64
 import io
 import logging
-import re
+import urllib.parse
 from typing import TYPE_CHECKING, Any, NotRequired, TypedDict, cast
-from urllib.parse import urlsplit
 
 import smart_open.bytebuffer
 import smart_open.constants
@@ -45,11 +44,8 @@ logger = logging.getLogger(__name__)
 _BINARY_TYPES = (bytes, bytearray, memoryview)
 """Allowed binary buffer types for writing to the underlying Azure Blob Storage stream"""
 
-SCHEME = "azure"
-"""Original Azure Blob Storage scheme."""
-
-SCHEMES = (SCHEME, "wasb", "wasbs", "abfs", "abfss")
-"""Azure Blob Storage and Hadoop filesystem URI schemes."""
+SCHEMES = ("azure", "wasb", "wasbs", "abfs", "abfss")
+"""Supported schemes for Azure Blob Storage, the last four use the URI format of Hadoop"""
 
 _DEFAULT_MIN_PART_SIZE = 64 * 1024**2
 """Default minimum part size for Azure Cloud Storage multipart uploads is 64MB"""
@@ -71,53 +67,38 @@ class _AzureUri(TypedDict):
 
 
 def parse_uri(uri_as_string: str) -> _AzureUri:
-    """Parse an Azure URI into its container, blob and optional Hadoop account host."""
+    """Parse an Azure URI into its container, blob and optional account host."""
     sr = smart_open.utils.safe_urlsplit(uri_as_string)
     assert sr.scheme in SCHEMES  # noqa: S101  # internal precondition; misuse should crash loudly
-    authority = sr.netloc
-    path = sr.path.lstrip("/")
+    blob_id = sr.path.lstrip("/")
 
-    if sr.scheme != SCHEME:
-        container, separator, host = authority.partition("@")
-        if not container or not path or ":" in container:
-            msg = "Hadoop Azure URIs require a container and blob path"
-            raise ValueError(msg)
-        if separator:
-            service = "dfs" if sr.scheme.startswith("abfs") else "blob"
-            if not re.fullmatch(rf"[a-z0-9]+\.{service}\.[a-z0-9-]+(?:\.[a-z0-9-]+)*", host.lower()):
-                msg = f"Invalid account host for {sr.scheme} URI"
-                raise ValueError(msg)
-        return {
-            "scheme": sr.scheme,
-            "container_id": container,
-            "blob_id": path,
-            "account_host": host.lower() or None,
-        }
+    if sr.scheme == "azure":
+        # https://docs.microsoft.com/en-us/rest/api/storageservices/working-with-the-root-container
+        container_id, blob_id = (sr.netloc, blob_id) if blob_id else ("$root", sr.netloc)
+        return {"scheme": sr.scheme, "container_id": container_id, "blob_id": blob_id}
 
-    # https://docs.microsoft.com/en-us/rest/api/storageservices/working-with-the-root-container
-    if not path:
-        return {"scheme": SCHEME, "container_id": "$root", "blob_id": authority}
-    return {"scheme": SCHEME, "container_id": authority, "blob_id": path}
-
-
-def _check_hadoop_client(parsed: _AzureUri, client: _AzureClient) -> None:
-    """Check the requested destination without changing the caller's Blob client."""
-    scheme = parsed["scheme"]
-    endpoint = urlsplit(getattr(client, "url", ""))
-    if scheme in {"wasbs", "abfss"} and endpoint.scheme != "https":
-        msg = f"{scheme} requires an HTTPS Azure Blob client"
+    container_id, at, account_host = sr.netloc.partition("@")
+    if not (container_id and blob_id) or (at and not account_host):
+        msg = f"invalid Azure URI, expected {sr.scheme}://container@account_host/path: {uri_as_string!r}"
         raise ValueError(msg)
+    return {
+        "scheme": sr.scheme,
+        "container_id": container_id,
+        "blob_id": blob_id,
+        "account_host": account_host.lower() or None,
+    }
 
-    host = parsed.get("account_host")
-    if host is not None:
-        # ABFS names the DFS endpoint of the same storage account.
-        if scheme.startswith("abfs"):
-            host = host.replace(".dfs.", ".blob.", 1)
-        if endpoint.hostname != host:
-            msg = "Azure client does not match the account in the URI"
-            raise ValueError(msg)
-    if getattr(client, "blob_name", parsed["blob_id"]) != parsed["blob_id"]:
-        msg = "Azure client does not match the blob in the URI"
+
+def _check_account(parsed_uri: _AzureUri, client: _AzureClient) -> None:
+    """Refuse a client for another account than the one in the URI, or without TLS for a secure scheme."""
+    endpoint = urllib.parse.urlsplit(client.url)
+    if parsed_uri["scheme"] in ("wasbs", "abfss") and endpoint.scheme != "https":
+        msg = f"{parsed_uri['scheme']}:// requires a client with an https URL"
+        raise ValueError(msg)
+    # the dfs endpoint serves the same account as the blob endpoint, which the client uses
+    host = (parsed_uri.get("account_host") or "").replace(".dfs.", ".blob.", 1)
+    if host and host != endpoint.hostname:
+        msg = f"client for {endpoint.hostname!r} doesn't match account {host!r} in the URI"
         raise ValueError(msg)
 
 
@@ -125,9 +106,8 @@ def open_uri(uri: str, mode: str, transport_params: TransportParams) -> io.Buffe
     """Open an Azure Blob Storage URI using the given mode and transport params."""
     parsed_uri = parse_uri(uri)
     kwargs = smart_open.utils.check_kwargs(open, transport_params)
-    client = kwargs.get("client")
-    if client is not None and parsed_uri["scheme"] != SCHEME:
-        _check_hadoop_client(parsed_uri, client)
+    if parsed_uri["scheme"] != "azure" and kwargs.get("client"):
+        _check_account(parsed_uri, kwargs["client"])
     return open(parsed_uri["container_id"], parsed_uri["blob_id"], mode, **kwargs)
 
 
@@ -204,6 +184,9 @@ def _get_blob_client(
 
     if hasattr(obj, "get_blob_client"):
         obj = obj.get_blob_client(blob)
+    elif obj.blob_name != blob:
+        msg = f"Client for {obj.blob_name!r} doesn't match blob {blob!r}"
+        raise ValueError(msg)
 
     return cast("azure.storage.blob.BlobClient", obj)
 

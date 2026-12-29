@@ -59,11 +59,10 @@ def register_transport(submodule: str | ModuleType) -> None:
     # Save only the last module name piece
     module_name = module_name.rsplit(".")[-1]
 
-    # A transport can keep its original SCHEME when adding aliases.
-    if hasattr(submodule, "SCHEMES"):
-        schemes = submodule.SCHEMES
-    elif hasattr(submodule, "SCHEME"):
+    if hasattr(submodule, "SCHEME"):
         schemes = [submodule.SCHEME]
+    elif hasattr(submodule, "SCHEMES"):
+        schemes = submodule.SCHEMES
     else:
         msg = f"{submodule!r} does not have a .SCHEME or .SCHEMES attribute"
         raise ValueError(msg)

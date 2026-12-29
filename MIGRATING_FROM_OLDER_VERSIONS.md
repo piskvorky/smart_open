@@ -39,6 +39,19 @@ If such a blob has no matching extension, smart_open warns about it. Pass the co
 To let the GCS library decode as before, pass `transport_params={'blob_open_kwargs': {'raw_download': False}}`.
 That is only safe for blobs that fit in `chunk_size` (40 MiB by default).
 
+## A `BlobClient` must match the blob in the URI
+
+Tracked in [#1083](https://github.com/piskvorky/smart_open/pull/1083).
+If you pass a `BlobServiceClient` or a `ContainerClient`, you need no change.
+smart_open used to ignore the blob name in the URI when `client` was a `BlobClient`, so it could read or overwrite another blob.
+Now it raises `ValueError`, as it already did for another container.
+Use the name of the client's blob:
+
+```diff
+- fin = smart_open.open('azure://container/data.csv', transport_params={'client': blob_client})
++ fin = smart_open.open(f'azure://container/{blob_client.blob_name}', transport_params={'client': blob_client})
+```
+
 ## HDFS URIs need an absolute path
 
 Tracked in [#1039](https://github.com/piskvorky/smart_open/pull/1039).

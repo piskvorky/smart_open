@@ -489,11 +489,8 @@ If you need more credential options, refer to the
 
 ### Azure Advanced Usage
 
-The Azure Blob transport also accepts Hadoop [WASB](https://hadoop.apache.org/docs/current2/hadoop-azure/) and [ABFS](https://learn.microsoft.com/en-us/azure/storage/blobs/data-lake-storage-introduction-abfs-uri) paths.
-Use a short URI such as `wasb://container/file` or qualify it with the storage account, as in `abfss://container@account.dfs.core.windows.net/folder/file`.
-Pass the Blob client for that account in `transport_params` as with `azure://`.
-The client chooses the connection and credentials. The `wasbs` and `abfss` schemes require an HTTPS client.
-These aliases use Blob Storage operations and do not implement Hadoop filesystem configuration.
+The `wasb`, `wasbs`, `abfs` and `abfss` URIs of Hadoop also work, with or without the storage account, for example `abfss://container@account.dfs.core.windows.net/path/to/file`.
+Pass a client for the same account, as with `azure://`. `smart_open` raises `ValueError` if the accounts differ, or if the client for a `wasbs` or `abfss` URI does not use HTTPS.
 
 Additional keyword arguments can be propagated to the `commit_block_list` method ([docs](https://learn.microsoft.com/en-us/python/api/azure-storage-blob/azure.storage.blob.blobclient?view=azure-python#azure-storage-blob-blobclient-commit-block-list)), which is used by `smart_open` under the hood for uploads, using the `blob_kwargs` transport parameter.
 

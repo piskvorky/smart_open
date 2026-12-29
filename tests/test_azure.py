@@ -1329,7 +1329,7 @@ def test_failed_part_closes_writer(writer_cls, request_name, stored):
 
 @pytest.mark.parametrize(
     ("scheme", "endpoint"),
-    [("wasb", "blob"), ("wasbs", "blob"), ("abfs", "dfs"), ("abfss", "dfs")],
+    [("wasb", "blob"), ("wasbs", "blob"), ("abfs", "dfs"), ("abfss", "dfs"), ("abfss", "blob")],
 )
 def test_hadoop_azure_uri(scheme, endpoint):
     """Resolve both short and account-qualified URIs through the supplied Blob client."""
@@ -1355,7 +1355,7 @@ def test_hadoop_azure_uri(scheme, endpoint):
 def test_secure_azure_uri_requires_https(scheme):
     """Reject a plain HTTP client before opening a blob."""
     client = azure.storage.blob.BlobServiceClient("http://account.blob.core.windows.net")
-    with pytest.raises(ValueError, match="HTTPS"):
+    with pytest.raises(ValueError, match="https URL"):
         smart_open.open(f"{scheme}://data/file", "wb", transport_params={"client": client})
 
 
@@ -1380,19 +1380,18 @@ def test_hadoop_azure_wrong_account(kind):
         "wasb://data",
         "abfs://data@/file",
         "abfss://@account.dfs.core.windows.net/file",
-        "abfs://data@account.blob.core.windows.net/file",
-        "abfs://data@account.dfs./file",
         "wasbs://data@account.blob.core.windows.net/",
     ],
 )
 def test_invalid_hadoop_azure_uri(uri):
-    """A Hadoop URI requires a container and path and uses the matching endpoint type."""
-    with pytest.raises(ValueError, match=r"container and blob path|account host"):
+    """A Hadoop URI requires a container and a path, and an account after the @."""
+    with pytest.raises(ValueError, match="invalid Azure URI"):
         smart_open.parse_uri(uri)
 
 
-def test_hadoop_azure_wrong_blob():
+@pytest.mark.parametrize("scheme", ["azure", "wasbs"])
+def test_blob_client_for_another_blob(scheme):
     """A bound BlobClient must point to the requested blob."""
     client = azure.storage.blob.BlobClient("https://account.blob.core.windows.net", "data", "other")
-    with pytest.raises(ValueError, match="does not match the blob"):
-        smart_open.open("wasbs://data/file", "wb", transport_params={"client": client})
+    with pytest.raises(ValueError, match="doesn't match blob"):
+        smart_open.open(f"{scheme}://data/file", "wb", transport_params={"client": client})
