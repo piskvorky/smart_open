@@ -19,6 +19,7 @@ import smart_open.constants
 import smart_open.utils
 
 try:
+    import azure.core
     import azure.core.exceptions
     import azure.storage.blob
 except ImportError:
@@ -123,6 +124,11 @@ def open(  # noqa: PLR0913  # legacy public API; refactor in a dedicated PR
     Raises:
         ValueError: If no client is provided.
         NotImplementedError: If the requested mode is not supported.
+
+    Note:
+        A reader only returns the version of the blob that it opened. When the blob changes in between,
+        the next request raises `azure.core.exceptions.ResourceModifiedError`. To keep reading while a blob
+        is written to, pass the `BlobClient` of a snapshot.
     """
     if not client:
         msg = "you must specify the client to connect to Azure"
@@ -169,11 +175,20 @@ def _get_blob_client(
 class _RawReader:
     """Read an Azure Blob Storage file."""
 
-    def __init__(self, blob: azure.storage.blob.BlobClient, size: int, concurrency: int) -> None:
+    def __init__(
+        self, blob: azure.storage.blob.BlobClient, size: int, concurrency: int, etag: str | None = None
+    ) -> None:
         self._blob = blob
         self._size = size
         self._position = 0
         self._concurrency = concurrency
+        #
+        # Every download is a separate request, so require the version that the size belongs to.
+        # A blob replaced in between fails with 412 instead of mixing versions.
+        #
+        self._precondition: dict[str, Any] = {}
+        if etag:
+            self._precondition = {"etag": etag, "match_condition": azure.core.MatchConditions.IfNotModified}
 
     def seek(self, position: int) -> int:
         """Seek to the specified position (byte offset) in the Azure Blob Storage blob.
@@ -210,6 +225,7 @@ class _RawReader:
             length=None if size == -1 else size,
             max_concurrency=self._concurrency,
             decompress=False,
+            **self._precondition,
         )
         logger.debug("reading with a max concurrency of %d", self._concurrency)
         return cast("bytes", stream.readall())
@@ -260,7 +276,9 @@ class Reader(io.BufferedIOBase):
         # for the warning in compression_wrapper
         self.content_encoding = content_settings and content_settings.content_encoding
 
-        self._raw_reader: _RawReader | None = _RawReader(self._blob, self._size, max_concurrency)
+        self._raw_reader: _RawReader | None = _RawReader(
+            self._blob, self._size, max_concurrency, properties.get("etag")
+        )
         self._position = 0
         self._current_part = smart_open.bytebuffer.ByteBuffer(buffer_size)
 
