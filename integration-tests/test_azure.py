@@ -8,7 +8,7 @@ import smart_open
 
 _AZURE_CONTAINER = os.environ.get("SO_AZURE_CONTAINER")
 _AZURE_STORAGE_CONNECTION_STRING = os.environ.get("AZURE_STORAGE_CONNECTION_STRING")
-_FILE_PREFIX = f"{smart_open.azure.SCHEME}://{_AZURE_CONTAINER}"
+_FILE_PREFIX = f"azure://{_AZURE_CONTAINER}"
 
 assert _AZURE_CONTAINER is not None, "please set the SO_AZURE_CONTAINER environment variable"
 assert _AZURE_STORAGE_CONNECTION_STRING is not None, (

@@ -169,26 +169,27 @@ class ByteBuffer:
         Returns:
             The line bytes (including the newline if present).
         """
-        if limit is None:
+        pos = self._pos
+        if limit is None or limit < 0:
             limit = -1
-        end = self._bytes.find(b"\n", self._pos) + 1
+            end = self._bytes.find(b"\n", pos) + 1
+        else:
+            end = self._bytes.find(b"\n", pos, pos + limit) + 1
         if end:  # fast path: the line ends in this buffer
-            if 0 <= limit < end - self._pos:
-                end = self._pos + limit
-            line = bytes(self._bytes[self._pos : end])
+            line = bytes(self._bytes[pos:end])
             self._pos = end
             return line
         parts: list[bytes] = []
         while True:
-            end = self._bytes.find(b"\n", self._pos) + 1
-            size = end - self._pos if end else len(self)
+            part = self.read(end - pos if end else limit)
+            parts.append(part)
             if limit >= 0:
-                size = min(size, limit)
-                limit -= size
-            parts.append(self.read(size))
+                limit -= len(part)
             if end or limit == 0 or fill is None:
                 break
             fill()
             if not len(self):
                 break
+            pos = self._pos
+            end = self._bytes.find(b"\n", pos, pos + limit if limit >= 0 else None) + 1
         return b"".join(parts)
