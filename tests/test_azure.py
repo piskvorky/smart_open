@@ -102,10 +102,17 @@ class FakeBlobClient:
             raise azure.core.exceptions.ResourceModifiedError(msg)
         self.__contents.seek(offset or 0)
         data = self.__contents.read(length)
+        properties = azure.storage.blob.BlobProperties(ETag=self._etag)
+        properties.blob_type = self._blob_type
+        properties.content_range = (
+            f"bytes {offset or 0}-{self.__contents.tell() - 1}/{len(self.__contents.getvalue())}"
+        )
         content_settings = self.metadata.get("content_settings")
         if decompress and content_settings and content_settings.content_encoding == "gzip":
             data = zlib.decompressobj(wbits=zlib.MAX_WBITS | 16).decompress(data)
-        return FakeStorageStreamDownloader(data)
+        stream = FakeStorageStreamDownloader(data)
+        stream.properties = properties
+        return stream
 
     def get_blob_properties(self):
         """Get blob properties."""
@@ -1321,23 +1328,66 @@ def test_seek_past_end(offset, whence):
 
 
 @pytest.mark.parametrize("replacement", [b"abcdefghij", b"abc", b"abcdefghijklmno"])
-@pytest.mark.parametrize("offset", [None, 5])
-def test_replaced_blob_raises(replacement, offset):
-    """Raise when the blob is replaced while reading, instead of mixing the bytes of both versions."""
+def test_replaced_while_reading(replacement):
+    """Raise when the blob is replaced between two downloads, and read the new version after a seek."""
     client = FakeBlobServiceClient("https://account.blob.core.windows.net")
     container = client.create_container("container")
     container.upload_blob("blob", b"0123456789")
     transport_params = {"client": client, "buffer_size": 4}
     with smart_open.open("azure://container/blob", "rb", transport_params=transport_params) as fin:
-        assert fin.read(4) == b"0123"
+        assert fin.read(2) == b"01"
         container.get_blob_client("blob").upload_blob(replacement)
-        if offset is not None:
-            fin.seek(offset)
+        assert fin.seek(3) == 3  # stays in the buffer, so also in the old version
+        assert fin.read(1) == b"3"
+        assert fin.seek(0, 1) == 4
         for _ in range(2):  # a second read must not pass for EOF
             with pytest.raises(azure.core.exceptions.ResourceModifiedError):
                 fin.read()
+        assert fin.seek(0) == 0
+        assert b"".join(iter(lambda: fin.read(3), b"")) == replacement
+        assert fin.seek(-2, 2) == len(replacement) - 2
+        assert fin.read() == replacement[-2:]
+
+
+@pytest.mark.parametrize("offset", [None, -2])
+def test_replaced_before_reading(offset):
+    """Read the new version completely when the blob is replaced before the first download."""
+    client = FakeBlobServiceClient("https://account.blob.core.windows.net")
+    container = client.create_container("container")
+    container.upload_blob("blob", b"0123")
+    transport_params = {"client": client, "buffer_size": 4}
     with smart_open.open("azure://container/blob", "rb", transport_params=transport_params) as fin:
-        assert fin.read() == replacement
+        container.get_blob_client("blob").upload_blob(b"abcdefghij")
+        if offset is not None:
+            assert fin.seek(offset, 2) == 8
+        assert b"".join(iter(lambda: fin.read(3), b"")) == b"abcdefghij"[offset:]
+
+
+def test_seek_after_failed_readline():
+    """Seek back to the start of a line that failed halfway, after its first bytes left the buffer."""
+    client = FakeBlobServiceClient("https://account.blob.core.windows.net")
+    container = client.create_container("container")
+    container.upload_blob("blob", b"0123456789")
+    transport_params = {"client": client, "buffer_size": 4}
+    with smart_open.open("azure://container/blob", "rb", transport_params=transport_params) as fin:
+        assert fin.read(2) == b"01"
+        container.get_blob_client("blob").upload_blob(b"abcdefghij")
+        with pytest.raises(azure.core.exceptions.ResourceModifiedError):
+            fin.readline()
+        assert fin.seek(fin.tell()) == 2
+        assert fin.read() == b"cdefghij"
+
+
+def test_append_blob_grows_while_reading():
+    """Read on when somebody appends, because the existing bytes of an append blob never change."""
+    client = FakeBlobServiceClient("https://account.blob.core.windows.net")
+    blob = client.create_container("container").get_blob_client("blob")
+    blob.upload_blob(b"line 1\nline 2\n", blob_type=azure.storage.blob.BlobType.APPENDBLOB)
+    transport_params = {"client": client, "buffer_size": 4}
+    with smart_open.open("azure://container/blob", "rb", transport_params=transport_params) as fin:
+        assert fin.readline() == b"line 1\n"
+        blob.upload_blob(b"line 3\n", blob_type=azure.storage.blob.BlobType.APPENDBLOB)
+        assert fin.readlines() == [b"line 2\n", b"line 3\n"]
 
 
 @pytest.mark.parametrize(

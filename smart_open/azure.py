@@ -148,9 +148,10 @@ def open(  # noqa: PLR0913  # legacy public API; refactor in a dedicated PR
         NotImplementedError: If the requested mode is not supported.
 
     Note:
-        A reader only returns the version of the blob that it opened. When the blob changes in between,
-        the next request raises `azure.core.exceptions.ResourceModifiedError`. To keep reading while a blob
-        is written to, pass the `BlobClient` of a snapshot.
+        Reading on without a seek returns a single version of the blob, and raises
+        `azure.core.exceptions.ResourceModifiedError` when the blob changed in between.
+        A seek reads the current version, like on S3. Append blobs are not checked between the requests,
+        because their existing bytes never change.
     """
     if not client:
         msg = "you must specify the client to connect to Azure"
@@ -200,20 +201,12 @@ def _get_blob_client(
 class _RawReader:
     """Read an Azure Blob Storage file."""
 
-    def __init__(
-        self, blob: azure.storage.blob.BlobClient, size: int, concurrency: int, etag: str | None = None
-    ) -> None:
+    def __init__(self, blob: azure.storage.blob.BlobClient, size: int, concurrency: int) -> None:
         self._blob = blob
-        self._size = size
-        self._position = 0
+        self.size = size
+        self.position = 0
         self._concurrency = concurrency
-        #
-        # Every download is a separate request, so require the version that the size belongs to.
-        # A blob replaced in between fails with 412 instead of mixing versions.
-        #
         self._precondition: dict[str, Any] = {}
-        if etag:
-            self._precondition = {"etag": etag, "match_condition": azure.core.MatchConditions.IfNotModified}
 
     def seek(self, position: int) -> int:
         """Seek to the specified position (byte offset) in the Azure Blob Storage blob.
@@ -224,18 +217,19 @@ class _RawReader:
         Returns:
             The position after seeking.
         """
-        self._position = position
-        return self._position
+        self.position = position
+        self._precondition = {}
+        return self.position
 
     def read(self, size: int = -1) -> bytes:
-        if self._position >= self._size:
+        if self.position >= self.size:
             return b""
         binary = self._download_blob_chunk(size)
-        self._position += len(binary)
+        self.position += len(binary)
         return binary
 
     def _download_blob_chunk(self, size: int) -> bytes:
-        if self._size == self._position:
+        if self.size == self.position:
             #
             # When reading, we can't seek to the first byte of an empty file.
             # Similarly, we can't seek past the last byte.  Do nothing here.
@@ -246,14 +240,28 @@ class _RawReader:
         # offsets count stored bytes.  Decompression happens at the filename layer.
         #
         stream = self._blob.download_blob(
-            offset=self._position,
+            offset=self.position,
             length=None if size == -1 else size,
             max_concurrency=self._concurrency,
             decompress=False,
             **self._precondition,
         )
         logger.debug("reading with a max concurrency of %d", self._concurrency)
-        return cast("bytes", stream.readall())
+        data = cast("bytes", stream.readall())
+        #
+        # Every download is a separate request, while S3 reads on from one response body. So the first one
+        # after a seek takes the current version, and the next ones require it: a blob replaced in between
+        # fails with 412 instead of mixing versions. The existing bytes of an append blob never change.
+        #
+        if not self._precondition:
+            properties = stream.properties
+            *_, self.size = smart_open.utils.parse_content_range(cast("str", properties.content_range))
+            if properties.blob_type != azure.storage.blob.BlobType.APPENDBLOB:
+                self._precondition = {
+                    "etag": properties.etag,
+                    "match_condition": azure.core.MatchConditions.IfNotModified,
+                }
+        return data
 
 
 class Reader(io.BufferedIOBase):
@@ -296,13 +304,12 @@ class Reader(io.BufferedIOBase):
             msg = f"blob {blob} not found in {container}"
             raise azure.core.exceptions.ResourceNotFoundError(msg)
         properties = self._blob.get_blob_properties()
-        self._size = properties.get("size", 0)
         content_settings = properties.get("content_settings")
         # for the warning in compression_wrapper
         self.content_encoding = content_settings and content_settings.content_encoding
 
         self._raw_reader: _RawReader | None = _RawReader(
-            self._blob, self._size, max_concurrency, properties.get("etag")
+            self._blob, properties.get("size", 0), max_concurrency
         )
         self._position = 0
         self._current_part = smart_open.bytebuffer.ByteBuffer(buffer_size)
@@ -352,23 +359,31 @@ class Reader(io.BufferedIOBase):
             msg = f"invalid whence {whence}, expected one of {smart_open.constants.WHENCE_CHOICES!r}"
             raise ValueError(msg)
 
+        raw_reader = self._raw_reader
+        assert raw_reader is not None  # noqa: S101  # set in __init__, cleared only on close
+
+        # Azure has no range for the last n bytes, so get the current size first
+        from_end = whence == smart_open.constants.WHENCE_END and offset < 0
+        if from_end:
+            assert self._blob is not None  # noqa: S101  # set in __init__, cleared only on close
+            raw_reader.size = self._blob.get_blob_properties().get("size", 0)
+
         if whence == smart_open.constants.WHENCE_START:
             new_position = offset
         elif whence == smart_open.constants.WHENCE_CURRENT:
             new_position = self._position + offset
         else:
-            new_position = self._size + offset
+            new_position = raw_reader.size + offset
         # never before the start or past the end, like the S3 and HTTP readers
-        new_position = smart_open.utils.clamp(new_position, maxval=self._size)
+        new_position = smart_open.utils.clamp(new_position, maxval=raw_reader.size)
 
         # Check if we can satisfy the seek from buffer (forward seek within buffered data)
-        if new_position > self._position and new_position - self._position <= len(self._current_part):
-            self._current_part.read(new_position - self._position)
+        # self._position is behind the buffer when a readline failed halfway
+        skip = new_position - (raw_reader.position - len(self._current_part))
+        if not from_end and 0 <= skip <= len(self._current_part):
+            self._current_part.read(skip)
             self._position = new_position
             return self._position
-
-        raw_reader = self._raw_reader
-        assert raw_reader is not None  # noqa: S101  # set in __init__, cleared only on close
 
         self._position = new_position
         raw_reader.seek(new_position)
@@ -393,7 +408,7 @@ class Reader(io.BufferedIOBase):
             return b""
         if size < 0:
             out = self._read_from_buffer() + raw_reader.read()
-            self._position = self._size
+            self._position = raw_reader.size
             return out
 
         #
@@ -402,7 +417,7 @@ class Reader(io.BufferedIOBase):
         if len(self._current_part) >= size:
             return self._read_from_buffer(size)
 
-        if self._position == self._size:
+        if self._position == raw_reader.size:
             return self._read_from_buffer()
 
         self._fill_buffer(size)
@@ -433,7 +448,7 @@ class Reader(io.BufferedIOBase):
         raw_reader = self._raw_reader
         assert raw_reader is not None  # noqa: S101  # set in __init__, cleared only on close
         size = max(size, self._current_part._chunk_size)  # noqa: SLF001  # intra-package coupling
-        while len(self._current_part) < size and self._position != self._size:
+        while len(self._current_part) < size and self._position != raw_reader.size:
             # _RawReader has a compatible ``read`` method but is not nominally IO[bytes].
             bytes_read = self._current_part.fill(cast("IO[bytes]", raw_reader))
             if bytes_read == 0:
