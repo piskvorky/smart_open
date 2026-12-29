@@ -52,6 +52,15 @@ def _sniff_scheme(uri_as_string: str) -> str:
     return transport.NO_SCHEME
 
 
+def _lower_scheme(uri_as_string: str) -> str:
+    """Lowercase the scheme, which is case-insensitive, so that a transport can compare it as a string."""
+    scheme = _sniff_scheme(uri_as_string)
+    # without "://" it can be a local file name, e.g. File:name
+    if uri_as_string.lower().startswith(f"{scheme}://"):
+        return scheme + uri_as_string[len(scheme) :]
+    return uri_as_string
+
+
 def parse_uri(uri_as_string: str) -> tuple[Any, ...]:
     """Parse the given URI from a string.
 
@@ -63,6 +72,7 @@ def parse_uri(uri_as_string: str) -> tuple[Any, ...]:
 
     smart_open/doctools.py magic goes here
     """
+    uri_as_string = _lower_scheme(uri_as_string)
     scheme = _sniff_scheme(uri_as_string)
     submodule = transport.get_transport(scheme)
     as_dict = submodule.parse_uri(uri_as_string)
@@ -207,6 +217,7 @@ def open(  # noqa: C901, PLR0913  # legacy public API; refactor in a dedicated P
 
     if isinstance(uri, pathlib.Path):
         uri = str(uri)
+    uri = _lower_scheme(uri) if isinstance(uri, str) else uri
 
     # In v12, raise ValueError here, and drop the fallbacks from binary to text mode below
     if "b" in mode and any(arg is not None for arg in (encoding, errors, newline)):
