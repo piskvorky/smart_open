@@ -15,6 +15,7 @@ import unittest
 import pytest
 import requests
 import responses
+import urllib3
 
 import smart_open.constants
 import smart_open.http
@@ -658,3 +659,47 @@ def test_read_after_failed_continuation_raises():
             reader.read(len(BYTES))
         assert reader.seek(reader.tell()) == 5
         assert reader.read() == BYTES[5:]
+
+
+@pytest.fixture
+def interrupted_server(monkeypatch):
+    """Close the connection in the middle of the first body, and serve every later request completely."""
+    lengths = [20]  # of the first body, which declares all of BYTES
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            status, headers, body = request_callback(self)
+            self.send_response(status)
+            for name, value in headers.items():
+                self.send_header(name, value)
+            self.end_headers()
+            self.wfile.write(body[: lengths.pop()] if lengths else body)
+
+        def log_message(self, *args):
+            pass
+
+    monkeypatch.setenv("no_proxy", "127.0.0.1")  # a proxy from the environment cannot reach this server
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_port}/file"
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.mark.parametrize("offset", [1, 3], ids=["same_position", "within_buffer"])
+@pytest.mark.parametrize(
+    "read",
+    [lambda r: r.read(), lambda r: r.read(len(BYTES)), lambda r: r.readline()],
+    ids=["all", "size", "readline"],
+)
+def test_read_after_failed_read_raises(interrupted_server, read, offset):
+    """Raise on reads after a broken connection instead of reading as EOF, until a seek succeeds."""
+    with smart_open.http.SeekableBufferedInputBase(interrupted_server, buffer_size=8) as reader:
+        assert reader.read(1) == BYTES[:1]
+        with pytest.raises(urllib3.exceptions.ProtocolError):
+            read(reader)
+        with pytest.raises(OSError, match="seek to retry"):
+            read(reader)
+        assert reader.tell() == 1
+        assert reader.seek(offset) == offset
+        assert read(reader) == BYTES[offset:]

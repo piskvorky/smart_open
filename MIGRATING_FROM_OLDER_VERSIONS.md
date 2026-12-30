@@ -130,6 +130,24 @@ Two kinds of complete downloads can now fail as well:
 + fin = smart_open.open('ftp://user@host/file', transport_params={'timeout': 60})
 ```
 
+## HTTP reads keep raising after a failed read
+
+Tracked in [#1091](https://github.com/piskvorky/smart_open/pull/1091).
+If you do not catch errors from reads, you need no change.
+When the connection timed out or broke off during a read, the first read raised, but reading on could return `b""` as if the file had ended.
+Now `read()` and `readline()` raise `OSError` until a seek succeeds, like after a failed range request.
+To retry from the last byte returned, seek first:
+
+```diff
+  try:
+      data = fin.read()
+  except (OSError, urllib3.exceptions.HTTPError):
++     fin.seek(fin.tell())
+      data = fin.read()
+```
+
+If the server does not support range requests, open the URL again.
+
 ## An invalid mode raises `ValueError`
 
 Tracked in [#1072](https://github.com/piskvorky/smart_open/pull/1072) and [#1076](https://github.com/piskvorky/smart_open/pull/1076).

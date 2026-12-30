@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import io
 import logging
 import posixpath
@@ -25,6 +26,8 @@ import smart_open.utils
 from smart_open import bytebuffer, constants
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from smart_open._typing import TransportParams
 
 DEFAULT_BUFFER_SIZE = 128 * 1024
@@ -204,7 +207,7 @@ class BufferedInputBase(io.BufferedIOBase):
 
         self._read_buffer = bytebuffer.ByteBuffer(buffer_size)
         self._current_pos = 0
-        self._failed = False  # a range request failed, so reads raise instead of reading as EOF
+        self._failed = False  # a request or read failed, so reads raise instead of reading as EOF
 
     #
     # Override some methods from io.IOBase.
@@ -224,17 +227,29 @@ class BufferedInputBase(io.BufferedIOBase):
     def _fill(self) -> int:
         assert self._read_buffer is not None  # noqa: S101  # only called while reading
         assert self.response is not None  # noqa: S101  # only called while reading
-        filled = self._read_buffer.fill(self.response.raw)
-        if not filled and self._next_response():
-            return self._fill()
+        with self._drop_response_on_failure():
+            filled = self._read_buffer.fill(self.response.raw)
+            if not filled and self._next_response():
+                return self._fill()
         return filled
 
     def _read_rest(self) -> bytes:
         assert self.response is not None  # noqa: S101  # only called while reading
-        parts = [self.response.raw.read()]
-        while self._next_response():
-            parts.append(self.response.raw.read())
+        with self._drop_response_on_failure():
+            parts = [self.response.raw.read()]
+            while self._next_response():
+                parts.append(self.response.raw.read())
         return b"".join(parts)
+
+    @contextlib.contextmanager
+    def _drop_response_on_failure(self) -> Iterator[None]:
+        """Keep raising after a failed read until a seek succeeds, because a broken response reads as EOF."""
+        try:
+            yield
+        except BaseException:
+            self._close_response()
+            self._failed = True
+            raise
 
     def _next_response(self) -> bool:
         """Continue a response that ended early with the next one, which only range readers need."""
@@ -242,7 +257,7 @@ class BufferedInputBase(io.BufferedIOBase):
 
     def _check_failed(self) -> None:
         if self._failed:
-            msg = f"an earlier range request for {self.url} failed, seek to retry"
+            msg = f"an earlier request for {self.url} failed, seek to retry or open it again"
             raise OSError(msg)
 
     @property
@@ -399,7 +414,8 @@ class SeekableBufferedInputBase(BufferedInputBase):
             return self._current_pos
 
         # Check if we can satisfy the seek from buffer (forward seek within buffered data)
-        if new_pos > self._current_pos and new_pos - self._current_pos <= len(buf):
+        # A failed read left no response to read on from, so request the bytes again instead
+        if self.response is not None and 0 < new_pos - self._current_pos <= len(buf):
             buf.read(new_pos - self._current_pos)
             self._current_pos = new_pos
             return self._current_pos
