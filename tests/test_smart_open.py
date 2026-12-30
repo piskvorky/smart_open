@@ -299,6 +299,40 @@ class ParseUriTest(unittest.TestCase):
         assert parsed_uri.key_id == "mykey?versionIdLookalike=foo"
         assert parsed_uri.version_id is None
 
+    def test_s3_uri_access_point_arn(self):
+        """Is an access point ARN kept whole as the bucket?"""
+        for arn in (
+            "arn:aws:s3:us-west-2:123456789012:accesspoint/my-ap",
+            "arn:aws:s3:us-west-2:123456789012:accesspoint:my-ap",
+            "arn:aws-us-gov:s3:us-gov-west-1:123456789012:accesspoint/my-ap",
+            "arn:aws:s3::123456789012:accesspoint/mfzwi23gnjvgw.mrap",
+            "arn:aws:s3-object-lambda:us-west-2:123456789012:accesspoint/my-ap",
+            "arn:aws:s3:us-west-2:123456789012:accesspoint:accesspoint",
+            "arn:aws:s3-outposts:us-west-2:123456789012:outpost/op-01ac5d28a6a232904/accesspoint/my-ap",
+            "arn:aws:s3-outposts:us-west-2:123456789012:outpost:op-01ac5d28a6a232904/accesspoint/my-ap",
+            "arn:aws:s3-outposts:us-west-2:123456789012:outpost:op-01ac5d28a6a232904:accesspoint:my-ap",
+        ):
+            for key in ("mykey", "mydir/my:key", "mydir/my@key"):
+                parsed_uri = smart_open.parse_uri(f"s3://{arn}/{key}")
+                assert parsed_uri.bucket_id == arn
+                assert parsed_uri.key_id == key
+                assert parsed_uri.access_id is None
+
+    def test_s3_uri_access_point_arn_with_credentials_and_version(self):
+        """Do credentials and versionId still parse around an access point ARN?"""
+        arn = "arn:aws:s3:us-west-2:123456789012:accesspoint/my-ap"
+        parsed_uri = smart_open.parse_uri(f"s3://accessid:access/secret@{arn}/mydir/mykey?versionId=v1")
+        assert parsed_uri.bucket_id == arn
+        assert parsed_uri.key_id == "mydir/mykey"
+        assert parsed_uri.access_id == "accessid"
+        assert parsed_uri.access_secret == "access/secret"  # fixture password literal
+        assert parsed_uri.version_id == "v1"
+
+    def test_s3_uri_access_point_arn_without_key(self):
+        """Is the access point name not mistaken for a key?"""
+        with pytest.raises(ValueError, match="expected bucket/key"):
+            smart_open.parse_uri("s3://arn:aws:s3:us-west-2:123456789012:accesspoint/my-ap")
+
     def test_leading_slash_local_file(self):
         """Leading slash local file."""
         path = "/home/misha/hello.txt"

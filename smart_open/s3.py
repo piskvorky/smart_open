@@ -79,6 +79,7 @@ DEFAULT_BUFFER_SIZE = 128 * 1024
 
 URI_EXAMPLES = (
     "s3://my_bucket/my_key",
+    "s3://arn:aws:s3:us-west-2:123456789012:accesspoint/my-access-point/my_key",
     "s3://my_key:my_secret@my_bucket/my_key",
 )
 
@@ -97,6 +98,12 @@ _ERROR_CLASSES = {
 # The leading group preserves whether it was the first (``?``) or a later (``&``)
 # query parameter so that we can rebuild the remaining query correctly.
 _VERSION_ID_RE = re.compile(r"(?P<sep>[?&])versionId=(?P<value>[^&]*)")
+
+# Matches the access point ARNs that botocore accepts as a bucket, which can contain slashes.
+# The fields are arn:partition:service:region:account:resource.
+_ACCESS_POINT_ARN_RE = re.compile(
+    r"arn:aws[^:/]*:[^:/]+:[^:/]*:[^:/]*:(?:outpost[:/][^:/]+[:/])?accesspoint[:/][^:/]+"
+)
 
 
 class _S3Uri(TypedDict):
@@ -211,7 +218,9 @@ def parse_uri(uri_as_string: str) -> _S3Uri:
     #   1. https://summitroute.com/blog/2018/06/20/aws_security_credential_formats/
     #   2. test_s3_uri_with_credentials* in test_smart_open.py for example edge cases
     #
-    if "@" in uri:
+    # An access point ARN contains colons, so with an @ in the key it would look like credentials.
+    #
+    if "@" in uri and not _ACCESS_POINT_ARN_RE.match(uri):
         maybe_auth, rest = uri.split("@", 1)
         if ":" in maybe_auth:
             maybe_id, maybe_secret = maybe_auth.split(":", 1)
@@ -219,10 +228,12 @@ def parse_uri(uri_as_string: str) -> _S3Uri:
                 access_id, access_secret = maybe_id, maybe_secret
                 uri = rest
 
-    if "/" not in uri:
+    arn = _ACCESS_POINT_ARN_RE.match(uri)
+    bucket_end = uri.find("/", arn.end() if arn else 0)
+    if bucket_end == -1:
         msg = f"expected bucket/key, got {uri!r}"
         raise ValueError(msg)
-    bucket_id, key_id = uri.split("/", 1)
+    bucket_id, key_id = uri[:bucket_end], uri[bucket_end + 1 :]
 
     #
     # Extract ``?versionId=...`` from the key (issue #595).  ``safe_urlsplit``
