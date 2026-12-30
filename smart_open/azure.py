@@ -71,7 +71,7 @@ def parse_uri(uri_as_string: str) -> _AzureUri:
     """Parse an Azure URI into its container, blob and optional account host."""
     sr = smart_open.utils.safe_urlsplit(uri_as_string)
     assert sr.scheme in SCHEMES  # noqa: S101  # internal precondition; misuse should crash loudly
-    blob_id = sr.path.lstrip("/")
+    blob_id = sr.path.removeprefix("/")
 
     if sr.scheme == "azure":
         # https://docs.microsoft.com/en-us/rest/api/storageservices/working-with-the-root-container
