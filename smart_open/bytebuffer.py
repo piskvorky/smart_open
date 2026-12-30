@@ -168,6 +168,9 @@ class ByteBuffer:
 
         Returns:
             The line bytes (including the newline if present).
+
+        Raises:
+            BaseException: Whatever ``fill`` raises. The start of the line goes back into the buffer for a retry.
         """
         pos = self._pos
         if limit is None or limit < 0:
@@ -187,7 +190,12 @@ class ByteBuffer:
                 limit -= len(part)
             if end or limit == 0 or fill is None:
                 break
-            fill()
+            try:
+                fill()
+            except BaseException:
+                self._bytes = bytearray().join(parts) + self._bytes[self._pos :]
+                self._pos = 0
+                raise
             if not len(self):
                 break
             pos = self._pos

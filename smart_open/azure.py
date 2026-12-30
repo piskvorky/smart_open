@@ -205,6 +205,7 @@ class _RawReader:
         self._blob = blob
         self.size = size
         self.position = 0
+        self.failed = False
         self._concurrency = concurrency
         self._precondition: dict[str, Any] = {}
 
@@ -218,13 +219,16 @@ class _RawReader:
             The position after seeking.
         """
         self.position = position
+        self.failed = False
         self._precondition = {}
         return self.position
 
     def read(self, size: int = -1) -> bytes:
         if self.position >= self.size:
             return b""
+        self.failed = True  # until the download succeeds
         binary = self._download_blob_chunk(size)
+        self.failed = False
         self.position += len(binary)
         return binary
 
@@ -378,9 +382,9 @@ class Reader(io.BufferedIOBase):
         new_position = smart_open.utils.clamp(new_position, maxval=raw_reader.size)
 
         # Check if we can satisfy the seek from buffer (forward seek within buffered data)
-        # self._position is behind the buffer when a readline failed halfway
-        skip = new_position - (raw_reader.position - len(self._current_part))
-        if not from_end and 0 <= skip <= len(self._current_part):
+        # After a failed download, request the current version instead: this one may be gone
+        skip = new_position - self._position
+        if not from_end and not raw_reader.failed and 0 <= skip <= len(self._current_part):
             self._current_part.read(skip)
             self._position = new_position
             return self._position
