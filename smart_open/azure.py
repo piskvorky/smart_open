@@ -407,7 +407,9 @@ class Reader(io.BufferedIOBase):
         if size == 0:
             return b""
         if size < 0:
-            out = self._read_from_buffer() + raw_reader.read()
+            # Download first: if this fails, the buffered bytes stay available for a retry.
+            remainder = raw_reader.read()
+            out = self._read_from_buffer() + remainder
             self._position = raw_reader.size
             return out
 

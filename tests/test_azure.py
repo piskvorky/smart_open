@@ -1378,6 +1378,26 @@ def test_seek_after_failed_readline():
         assert fin.read() == b"cdefghij"
 
 
+def test_read_all_retry_keeps_buffered_bytes():
+    """A failed download must not consume the unread part of the buffer."""
+    client = FakeBlobServiceClient("https://account.blob.core.windows.net")
+    container = client.create_container("container")
+    container.upload_blob("blob", b"berlingo")
+    blob = container.get_blob_client("blob")
+    with smart_open.open(
+        "azure://container/blob", "rb", transport_params={"client": client, "buffer_size": 4}
+    ) as fin:
+        assert fin.read(1) == b"b"
+        with (
+            unittest.mock.patch.object(blob, "download_blob", side_effect=TimeoutError),
+            pytest.raises(TimeoutError),
+        ):
+            fin.read()
+        assert fin.tell() == 1
+        assert fin.read() == b"erlingo"
+        assert fin.tell() == 8
+
+
 def test_append_blob_grows_while_reading():
     """Read on when somebody appends, because the existing bytes of an append blob never change."""
     client = FakeBlobServiceClient("https://account.blob.core.windows.net")
