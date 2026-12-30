@@ -738,18 +738,25 @@ class _SeekableRawReader:
                 msg,
             )
 
-        while (
-            self._content_length is None  # very first read call
-            or (
-                self._position < self._content_length  # not yet end of file
-                and binary_collected.tell() < size_limit  # not yet read enough
-            )
-        ):
-            binary = retry_read()
-            self._position += len(binary)
-            binary_collected.write(binary)
-            if not binary:  # end of stream
-                self.close()
+        start = self._position
+        try:
+            while (
+                self._content_length is None  # very first read call
+                or (
+                    self._position < self._content_length  # not yet end of file
+                    and binary_collected.tell() < size_limit  # not yet read enough
+                )
+            ):
+                binary = retry_read()
+                self._position += len(binary)
+                binary_collected.write(binary)
+                if not binary:  # end of stream
+                    self.close()
+        except BaseException:
+            # the caller never gets the collected bytes, so the next read has to request them again
+            self.close()
+            self._position = start
+            raise
 
         return binary_collected.getvalue()
 
@@ -856,8 +863,9 @@ class Reader(io.BufferedIOBase):
         if size == 0:
             return b""
         if size < 0:
-            # call read() before setting _current_pos to make sure _content_length is set
-            out = self._read_from_buffer() + self._raw_reader.read()
+            # Download first: if this fails, the buffered bytes stay available for a retry.
+            remainder = self._raw_reader.read()
+            out = self._read_from_buffer() + remainder
             content_length = self._raw_reader._content_length  # noqa: SLF001  # intra-package coupling
             assert content_length is not None  # noqa: S101  # read() populates _content_length
             self._current_pos = content_length

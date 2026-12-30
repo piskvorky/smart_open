@@ -1363,8 +1363,11 @@ def test_replaced_before_reading(offset):
         assert b"".join(iter(lambda: fin.read(3), b"")) == b"abcdefghij"[offset:]
 
 
-def test_seek_after_failed_readline():
-    """Seek back to the start of a line that failed halfway, after its first bytes left the buffer."""
+@pytest.mark.parametrize(
+    "read", [lambda f: f.read(), lambda f: f.read(9), lambda f: f.readline()], ids=["all", "size", "readline"]
+)
+def test_seek_after_failed_read(read):
+    """A seek after a failed read requests the current version, also when the buffer has the position."""
     client = FakeBlobServiceClient("https://account.blob.core.windows.net")
     container = client.create_container("container")
     container.upload_blob("blob", b"0123456789")
@@ -1373,12 +1376,15 @@ def test_seek_after_failed_readline():
         assert fin.read(2) == b"01"
         container.get_blob_client("blob").upload_blob(b"abcdefghij")
         with pytest.raises(azure.core.exceptions.ResourceModifiedError):
-            fin.readline()
+            read(fin)
         assert fin.seek(fin.tell()) == 2
         assert fin.read() == b"cdefghij"
 
 
-def test_read_all_retry_keeps_buffered_bytes():
+@pytest.mark.parametrize(
+    "read", [lambda f: f.read(), lambda f: f.read(9), lambda f: f.readline()], ids=["all", "size", "readline"]
+)
+def test_retry_after_failed_read_keeps_buffered_bytes(read):
     """A failed download must not consume the unread part of the buffer."""
     client = FakeBlobServiceClient("https://account.blob.core.windows.net")
     container = client.create_container("container")
@@ -1392,9 +1398,9 @@ def test_read_all_retry_keeps_buffered_bytes():
             unittest.mock.patch.object(blob, "download_blob", side_effect=TimeoutError),
             pytest.raises(TimeoutError),
         ):
-            fin.read()
+            read(fin)
         assert fin.tell() == 1
-        assert fin.read() == b"erlingo"
+        assert read(fin) == b"erlingo"
         assert fin.tell() == 8
 
 

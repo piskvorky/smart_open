@@ -1785,6 +1785,52 @@ class RangeChunkSizeTest(unittest.TestCase):
         assert len(client.calls) == 2  # test uses inline magic value
 
 
+@pytest.mark.parametrize("range_chunk_size", [None, 3])
+@pytest.mark.parametrize(
+    "read",
+    [lambda f: f.read(), lambda f: f.read(11), lambda f: f.readline()],
+    ids=["all", "size", "readline"],
+)
+def test_retry_after_failed_read_loses_nothing(read, range_chunk_size):
+    """A read that fails after some bytes arrived keeps its position, so a retry returns every byte."""
+    data = b"abcdefghijkl"
+    outage = []
+
+    class Body(io.BytesIO):
+        def __init__(self, start, stop):
+            super().__init__(data[start:stop])
+            self.start = start
+
+        def read(self, size=-1):
+            available = len(self.getvalue())
+            end = available if size < 0 else min(self.tell() + size, available)
+            if outage and self.start + end > 6:  # test uses inline magic value
+                raise botocore.exceptions.BotoCoreError
+            return super().read(size)
+
+    def get_object(Range, **_):  # noqa: N803  # mimics boto3 PascalCase kwarg
+        start, stop = Range.removeprefix("bytes=").split("-")
+        start, stop = int(start), int(stop or len(data) - 1)
+        return {
+            "Body": Body(start, stop + 1),
+            "ContentRange": f"bytes {start}-{stop}/{len(data)}",
+            "ResponseMetadata": {"RetryAttempts": 0, "HTTPStatusCode": 206},
+        }
+
+    client = mock.Mock(get_object=get_object)
+    with smart_open.s3.Reader(
+        "bucket", "key", buffer_size=4, client=client, range_chunk_size=range_chunk_size
+    ) as fin:
+        assert fin.read(1) == b"a"
+        outage.append(True)
+        with mock.patch("time.sleep"), pytest.raises(OSError, match="failed to read"):
+            read(fin)
+        outage.clear()
+        assert fin.tell() == 1
+        assert read(fin) == b"bcdefghijkl"
+        assert fin.tell() == len(data)
+
+
 @mock_s3
 def test_client_propagation_singlepart():
     """Does the client parameter make it from the caller to Boto3?"""
