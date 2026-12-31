@@ -22,6 +22,9 @@ If your own code imports `azure.common`, install it yourself:
 + pip install 'smart_open[azure]' azure-common
 ```
 
+The `gcs` extra now requires `google-cloud-storage>=3.0.0`, from January 2025.
+With older versions, a `with` block that raised still uploaded what it had written, and replaced an existing blob with a truncated one.
+
 ## Azure and GCS ignore the Content-Encoding of a blob
 
 Tracked in [#1054](https://github.com/piskvorky/smart_open/pull/1054) and [#1057](https://github.com/piskvorky/smart_open/pull/1057).
