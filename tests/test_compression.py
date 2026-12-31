@@ -87,6 +87,34 @@ def test_open_explicit_compression_case_insensitive(compression, tmp_path):
     assert path.read_bytes() != payload
 
 
+@pytest.mark.parametrize("extension", [".bz2", ".gz", ".lz4", ".xz", ".zst"])
+def test_text_write_keeps_data_when_block_raises(extension, tmp_path):
+    """Finish the compressed stream on error, as binary mode does."""
+    path = tmp_path / f"file{extension}"
+    with (  # noqa: PT012  # the error has to leave the stream's with block
+        pytest.raises(KeyError),
+        smart_open.open(path, "w", encoding="utf-8") as fout,
+    ):
+        fout.write("hello")
+        raise KeyError
+    with smart_open.open(path, encoding="utf-8") as fin:
+        assert fin.read() == "hello"
+
+
+def test_text_append_keeps_old_data_when_block_raises(tmp_path):
+    """An error while appending must not make the existing data unreadable."""
+    path = tmp_path / "file.gz"
+    path.write_bytes(gzip.compress(b"old "))
+    with (  # noqa: PT012  # the error has to leave the stream's with block
+        pytest.raises(KeyError),
+        smart_open.open(path, "a", encoding="utf-8") as fout,
+    ):
+        fout.write("new")
+        raise KeyError
+    with smart_open.open(path, encoding="utf-8") as fin:
+        assert fin.read() == "old new"
+
+
 def test_rejected_update_does_not_truncate_local_file(tmp_path):
     """Inferring compression must not truncate the file on an invalid update."""
     path = tmp_path / "file.GZ"

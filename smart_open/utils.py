@@ -9,11 +9,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import inspect
 import io
 import logging
 import urllib.parse
-from typing import IO, TYPE_CHECKING, Any
+from typing import IO, TYPE_CHECKING, Any, cast
 
 import wrapt
 
@@ -158,7 +159,7 @@ def safe_urlsplit(url: str) -> urllib.parse.SplitResult:
 
 
 class TextIOWrapper(io.TextIOWrapper):
-    """`io.TextIOWrapper` subclass that does not close the buffer on exceptions."""
+    """`io.TextIOWrapper` subclass that passes exceptions on to the buffer instead of closing it."""
 
     def __exit__(
         self,
@@ -166,15 +167,20 @@ class TextIOWrapper(io.TextIOWrapper):
         exc_val: BaseException | None,
         exc_tb: TracebackType | None,
     ) -> None:
-        """Call close on underlying buffer only when there was no exception.
+        """Close when there was no exception, otherwise exit the underlying buffer with it.
 
         Without this patch, TextIOWrapper would call self.buffer.close() during
         exception handling, which is unwanted for e.g. s3 and azure. They only call
         self.close() when there was no exception (self.terminate() otherwise) to avoid
-        committing unfinished/failed uploads.
+        committing unfinished/failed uploads. Compressors do close on exceptions, to
+        finish the compressed stream.
         """
         if exc_type is None:
             self.close()
+        else:
+            # a compressor cannot finish on a transport that closed after a failed upload, so keep the upload error
+            with contextlib.suppress(ValueError):
+                cast("IO[bytes]", self.buffer).__exit__(exc_type, exc_val, exc_tb)
 
 
 class FileLikeProxy(wrapt.ObjectProxy):

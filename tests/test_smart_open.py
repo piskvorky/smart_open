@@ -2217,6 +2217,48 @@ def test_abort_when_open_fails(multipart_upload, extension, options, error):
 
 @pytest.mark.parametrize("extension", ["", ".gz"])
 @mock_s3
+def test_abort_text_upload_when_block_raises(extension):
+    """Passing the error on to the underlying stream must not commit the upload."""
+    client = boto3.client("s3", region_name="us-east-1")
+    client.create_bucket(Bucket="test-bucket")
+
+    with (  # noqa: PT012  # the error has to leave the stream's with block
+        pytest.raises(KeyError),
+        smart_open.open(f"s3://test-bucket/key{extension}", "w", transport_params={"client": client}) as fout,
+    ):
+        fout.write("hello")
+        raise KeyError
+
+    assert client.list_objects_v2(Bucket="test-bucket").get("Contents", []) == []
+    assert client.list_multipart_uploads(Bucket="test-bucket").get("Uploads", []) == []
+
+
+@mock_s3
+def test_compressed_text_write_keeps_the_upload_error():
+    """Closing the compressor after a failed upload must not replace the error or commit."""
+    client = boto3.client("s3", region_name="us-east-1")
+    client.create_bucket(Bucket="test-bucket")
+    error = ReadTimeoutError(endpoint_url="https://example.test")
+
+    with (
+        mock.patch.object(client, "upload_part", side_effect=error),
+        pytest.raises(ReadTimeoutError) as caught,
+        smart_open.open(
+            "s3://test-bucket/key.gz",
+            "w",
+            compression_kwargs={"compresslevel": 0},
+            transport_params={"client": client, "min_part_size": smart_open.s3.MIN_PART_SIZE},
+        ) as fout,
+    ):
+        fout.write("x" * smart_open.s3.MIN_PART_SIZE)
+
+    assert caught.value is error
+    assert client.list_objects_v2(Bucket="test-bucket").get("Contents", []) == []
+    assert client.list_multipart_uploads(Bucket="test-bucket").get("Uploads", []) == []
+
+
+@pytest.mark.parametrize("extension", ["", ".gz"])
+@mock_s3
 def test_abort_when_outer_exit_fails(extension):
     """Abort rather than commit an upload after outer stream finalization fails."""
     client = boto3.client("s3", region_name="us-east-1")
