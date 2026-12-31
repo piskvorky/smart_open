@@ -4,7 +4,7 @@ Version 11.0.0 requires Python 3.11, reads the stored bytes of Azure and GCS blo
 Tracked under [#1061](https://github.com/piskvorky/smart_open/issues/1061).
 If you only call `smart_open.open()`, the last three sections do not affect you.
 
-## Python 3.11 and boto3 1.24.84 required
+## Python 3.11 and newer cloud libraries required
 
 Tracked in [#1067](https://github.com/piskvorky/smart_open/pull/1067) and [#1094](https://github.com/piskvorky/smart_open/pull/1094).
 Python 3.10 is end of life and gets no more security updates.
@@ -22,8 +22,7 @@ If your own code imports `azure.common`, install it yourself:
 + pip install 'smart_open[azure]' azure-common
 ```
 
-The `gcs` extra now requires `google-cloud-storage>=3.0.0`, from January 2025.
-With older versions, a `with` block that raised still uploaded what it had written, and replaced an existing blob with a truncated one.
+The `gcs` extra now requires `google-cloud-storage>=3.0.0`, which drops the upload when a `with` block raises.
 
 ## Azure and GCS ignore the Content-Encoding of a blob
 
