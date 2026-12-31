@@ -373,6 +373,16 @@ class SSHOpen(unittest.TestCase):
             assert fin.read() == b"hello"
 
     @mock_ssh
+    def test_forked_process_gets_its_own_connection(self, mock_connect, get_transp_mock):
+        """A forked worker does not use the connection of its parent, whose transport thread it lacks."""
+        smart_open.open("ssh://user:pass@some-host/")
+        with mock.patch("os.getpid", return_value=os.getpid() + 1):
+            smart_open.open("ssh://user:pass@some-host/")
+            smart_open.open("ssh://user:pass@some-host/")
+        smart_open.open("ssh://user:pass@some-host/")
+        assert mock_connect.call_count == 2
+
+    @mock_ssh
     def test_password_skips_config_identityfile(self, mock_connect, get_transp_mock):
         """An explicit password is not dropped in favour of a configured IdentityFile."""
         smart_open.open("ssh://user:pass@another-host/")

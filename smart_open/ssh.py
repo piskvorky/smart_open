@@ -23,6 +23,7 @@ from __future__ import annotations
 import contextlib
 import getpass
 import logging
+import os
 import re
 import urllib.parse
 from pathlib import Path
@@ -278,7 +279,18 @@ def open(  # noqa: PLR0913  # legacy public API; refactor in a dedicated PR
     # by one call is never reused for a call that supplied different credentials.
     # sock is left out: a fresh socket per call would otherwise never hit the cache.
     options = {k: v for k, v in connect_kwargs.items() if k != "sock"}
-    key = (host, user, port, password, repr(sorted(options.items())), auto_add_host_keys, known_hosts)
+    # The process id is part of the key, so a forked worker connects itself. The thread that serves
+    # the connection of the parent does not exist there, and both would write to the same socket.
+    key = (
+        host,
+        user,
+        port,
+        password,
+        repr(sorted(options.items())),
+        auto_add_host_keys,
+        known_hosts,
+        os.getpid(),
+    )
 
     def connect() -> paramiko.SSHClient:
         ssh = paramiko.SSHClient()
