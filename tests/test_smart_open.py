@@ -977,6 +977,19 @@ class SmartOpenReadTest(unittest.TestCase):
             assert fin.read().decode("utf-8") == "line\u2028 LF\r\nline\x1c CR\rline\x85 CRLF\r\r\nlast line"
 
     @mock_s3
+    def test_write_byte_order_mark(self):
+        """Text written as UTF-16 or UTF-32 must start with a byte order mark, like with the stdlib."""
+        _resource("s3").create_bucket(Bucket="mybucket")
+        for encoding in ("utf-16", "UTF16", "utf-32"):
+            with smart_open.open("s3://mybucket/mykey", "w", encoding=encoding, newline="") as fout:
+                fout.write("hello\n")
+                fout.write("world\n")
+            with smart_open.open("s3://mybucket/mykey", "rb") as fin:
+                assert fin.read() == "hello\nworld\n".encode(encoding)
+            with smart_open.open("s3://mybucket/mykey", "r", encoding=encoding) as fin:
+                assert fin.read() == "hello\nworld\n"
+
+    @mock_s3
     def test_readline(self):
         """Does readline() return the correct file content?"""
         s3 = _resource("s3")

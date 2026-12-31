@@ -88,6 +88,22 @@ def test_open_explicit_compression_case_insensitive(compression, tmp_path):
 
 
 @pytest.mark.parametrize("extension", [".bz2", ".gz", ".lz4", ".xz", ".zst"])
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-32", "utf-16-le", "utf-8-sig"])
+def test_text_encodings(tmp_path, extension, encoding):
+    """Compressed text should have the same bytes as str.encode() gives, so with one byte order mark at most."""
+    path = tmp_path / f"text{extension}"
+
+    with smart_open.open(path, "w", encoding=encoding, newline="") as fout:
+        fout.write("hello\n")
+        fout.write("world\n")
+
+    with smart_open.open(path, "rb") as fin:
+        assert fin.read() == "hello\nworld\n".encode(encoding)
+    with smart_open.open(path, encoding=encoding) as fin:
+        assert fin.read() == "hello\nworld\n"
+
+
+@pytest.mark.parametrize("extension", [".bz2", ".gz", ".lz4", ".xz", ".zst"])
 def test_text_write_keeps_data_when_block_raises(extension, tmp_path):
     """Finish the compressed stream on error, as binary mode does."""
     path = tmp_path / f"file{extension}"

@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import codecs
 import collections
 import contextlib
 import locale
@@ -508,13 +509,19 @@ def _encoding_wrapper(
     if encoding is None:
         encoding = DEFAULT_ENCODING
 
-    return so_utils.TextIOWrapper(
+    wrapper = so_utils.TextIOWrapper(
         fileobj,
         encoding=encoding,
         errors=errors,
         newline=newline,
         write_through=True,
     )
+    if "w" in mode and not fileobj.seekable():
+        # io.TextIOWrapper only writes the byte order mark of these encodings to seekable streams
+        bom = {"utf-16": codecs.BOM_UTF16, "utf-32": codecs.BOM_UTF32}.get(codecs.lookup(encoding).name)
+        if bom:
+            fileobj.write(bom)
+    return wrapper
 
 
 class patch_pathlib:  # noqa: N801  # function-shaped name in public API
