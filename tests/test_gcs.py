@@ -5,6 +5,7 @@
 # from the MIT License (MIT).
 #
 
+import contextlib
 import gzip
 import http.server
 import io
@@ -395,6 +396,24 @@ class WriterTest(unittest.TestCase):
         """Non existing bucket."""
         with pytest.raises(google.cloud.exceptions.NotFound):
             smart_open.gcs.Writer("unknown_bucket", BLOB_NAME)
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_with_block_uploads_unless_it_fails(fails):
+    """A with block that raises must not replace the blob with what was written so far."""
+    client = google.cloud.storage.Client(
+        project="test",
+        credentials=google.auth.credentials.AnonymousCredentials(),
+    )
+    with (
+        mock.patch("google.cloud.storage.fileio.BlobWriter._upload_chunks_from_buffer") as upload,
+        contextlib.suppress(KeyError),
+        smart_open.open("gcs://bucket/key", "wb", transport_params={"client": client}) as fout,
+    ):
+        fout.write(b"first half")
+        if fails:
+            raise KeyError
+    assert upload.called is not fails
 
 
 TEXT = b"".join(b"%d hello\n" % i for i in range(1000))
