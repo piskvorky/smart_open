@@ -299,6 +299,16 @@ class ParseUriTest(unittest.TestCase):
         assert parsed_uri.key_id == "mykey?versionIdLookalike=foo"
         assert parsed_uri.version_id is None
 
+    def test_s3_uri_version_id_needs_query_string(self):
+        """A literal &versionId= in the key is not a query parameter."""
+        parsed_uri = smart_open.parse_uri("s3://mybucket/mykey&versionId=v1")
+        assert parsed_uri.key_id == "mykey&versionId=v1"
+        assert parsed_uri.version_id is None
+
+        parsed_uri = smart_open.parse_uri("s3://mybucket/a&b?versionId=v1")
+        assert parsed_uri.key_id == "a&b"
+        assert parsed_uri.version_id == "v1"
+
     def test_s3_uri_access_point_arn(self):
         """Is an access point ARN kept whole as the bucket?"""
         for arn in (

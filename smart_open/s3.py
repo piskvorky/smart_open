@@ -244,7 +244,10 @@ def parse_uri(uri_as_string: str) -> _S3Uri:
     # directly with the raw key.
     #
     version_id = None
-    match = _VERSION_ID_RE.search(key_id)
+    # Only a ``versionId`` after the first ``?`` is a query parameter; a
+    # literal ``&versionId=`` in the key itself must be left alone.
+    query_start = key_id.find("?")
+    match = _VERSION_ID_RE.search(key_id, query_start) if query_start != -1 else None
     if match:
         version_id = match.group("value")
         before = key_id[: match.start()]
