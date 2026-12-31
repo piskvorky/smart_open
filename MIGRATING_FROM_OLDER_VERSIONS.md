@@ -41,6 +41,18 @@ If such a blob has no matching extension, smart_open warns about it. Pass the co
 To let the GCS library decode as before, pass `transport_params={'blob_open_kwargs': {'raw_download': False}}`.
 That is only safe for blobs that fit in `chunk_size` (40 MiB by default).
 
+## Azure and GCS keep a leading slash in the blob name
+
+Tracked in [#1092](https://github.com/piskvorky/smart_open/pull/1092).
+URIs with a single slash after the bucket or container need no change.
+`gcs://bucket//data.csv` used to open the blob `data.csv`. Now it opens `/data.csv`, as S3 URIs already do.
+If your code adds the second slash by accident, strip it:
+
+```diff
+- fin = smart_open.open(f'gcs://bucket/{path}')
++ fin = smart_open.open(f'gcs://bucket/{path.lstrip("/")}')
+```
+
 ## A `BlobClient` must match the blob in the URI
 
 Tracked in [#1083](https://github.com/piskvorky/smart_open/pull/1083).

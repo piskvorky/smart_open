@@ -53,7 +53,7 @@ def parse_uri(uri_as_string: str) -> _GCSUri:
     sr = smart_open.utils.safe_urlsplit(uri_as_string)
     assert sr.scheme in SCHEMES  # noqa: S101  # internal precondition; misuse should crash loudly
     bucket_id = sr.netloc
-    blob_id = sr.path.lstrip("/")
+    blob_id = sr.path.removeprefix("/")
     return {"scheme": sr.scheme, "bucket_id": bucket_id, "blob_id": blob_id}
 
 

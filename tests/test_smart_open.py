@@ -445,6 +445,18 @@ class ParseUriTest(unittest.TestCase):
         assert parsed_uri.bucket_id == "mybucket"
         assert parsed_uri.blob_id == "mydir/myblob"
 
+    def test_gcs_uri_blob_id_leading_slash(self):
+        """Only the separator slash is stripped, so a blob named "/myblob" keeps its slash."""
+        parsed_uri = smart_open.parse_uri("gcs://mybucket//myblob")
+        assert parsed_uri.bucket_id == "mybucket"
+        assert parsed_uri.blob_id == "/myblob"
+
+    def test_azure_blob_uri_blob_id_leading_slash(self):
+        """Only the separator slash is stripped, so a blob named "/myblob" keeps its slash."""
+        parsed_uri = smart_open.parse_uri("azure://mycontainer//myblob")
+        assert parsed_uri.container_id == "mycontainer"
+        assert parsed_uri.blob_id == "/myblob"
+
     def test_azure_blob_uri(self):
         """Do Azure Blob URIs parse correctly?"""
         # correct uri without credentials
