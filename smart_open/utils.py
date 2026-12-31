@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import inspect
 import io
 import logging
@@ -176,11 +177,10 @@ class TextIOWrapper(io.TextIOWrapper):
         """
         if exc_type is None:
             self.close()
-            return
-        try:
-            cast("IO[bytes]", self.buffer).__exit__(exc_type, exc_val, exc_tb)
-        except Exception:
-            logger.exception("failed to exit the underlying stream")
+        else:
+            # a compressor cannot finish on a transport that closed after a failed upload, so keep the upload error
+            with contextlib.suppress(ValueError):
+                cast("IO[bytes]", self.buffer).__exit__(exc_type, exc_val, exc_tb)
 
 
 class FileLikeProxy(wrapt.ObjectProxy):
