@@ -2243,8 +2243,9 @@ def test_abort_text_upload_when_block_raises(extension):
     assert client.list_multipart_uploads(Bucket="test-bucket").get("Uploads", []) == []
 
 
+@pytest.mark.parametrize("mode", ["w", "wb"])
 @mock_s3
-def test_compressed_text_write_keeps_the_upload_error():
+def test_compressed_write_keeps_the_upload_error(mode):
     """Closing the compressor after a failed upload must not replace the error or commit."""
     client = boto3.client("s3", region_name="us-east-1")
     client.create_bucket(Bucket="test-bucket")
@@ -2255,12 +2256,12 @@ def test_compressed_text_write_keeps_the_upload_error():
         pytest.raises(ReadTimeoutError) as caught,
         smart_open.open(
             "s3://test-bucket/key.gz",
-            "w",
+            mode,
             compression_kwargs={"compresslevel": 0},
             transport_params={"client": client, "min_part_size": smart_open.s3.MIN_PART_SIZE},
         ) as fout,
     ):
-        fout.write("x" * smart_open.s3.MIN_PART_SIZE)
+        fout.write(("x" if mode == "w" else b"x") * smart_open.s3.MIN_PART_SIZE)
 
     assert caught.value is error
     assert client.list_objects_v2(Bucket="test-bucket").get("Contents", []) == []

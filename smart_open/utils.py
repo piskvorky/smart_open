@@ -9,7 +9,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import inspect
 import io
 import logging
@@ -178,9 +177,7 @@ class TextIOWrapper(io.TextIOWrapper):
         if exc_type is None:
             self.close()
         else:
-            # a compressor cannot finish on a transport that closed after a failed upload, so keep the upload error
-            with contextlib.suppress(ValueError):
-                cast("IO[bytes]", self.buffer).__exit__(exc_type, exc_val, exc_tb)
+            cast("IO[bytes]", self.buffer).__exit__(exc_type, exc_val, exc_tb)
 
 
 class FileLikeProxy(wrapt.ObjectProxy):
@@ -206,6 +203,8 @@ class FileLikeProxy(wrapt.ObjectProxy):
         try:
             return super().__exit__(exc_type, exc_value, traceback)
         except BaseException as error:
+            if exc_value is not None and isinstance(error, ValueError):
+                return None  # a compressor cannot finish on a transport that closed after a failed upload, so keep the upload error
             exc_type, exc_value, traceback = type(error), error, error.__traceback__
             raise
         finally:
