@@ -11,6 +11,7 @@ from __future__ import annotations
 import builtins
 import io
 import os.path
+import urllib.parse
 from typing import IO, TYPE_CHECKING, Any, TypedDict
 
 if TYPE_CHECKING:
@@ -50,8 +51,19 @@ def open_uri(uri_as_string: str, mode: str, transport_params: TransportParams) -
 
 def extract_local_path(uri_as_string: str) -> str:
     """Return the user-expanded local filesystem path from `uri_as_string`."""
-    if uri_as_string.startswith("file://"):
-        local_path = uri_as_string.replace("file://", "", 1)
+    if uri_as_string.lower().startswith("file://"):
+        local_path = uri_as_string[len("file://") :]
+        # RFC 8089: an empty authority or "localhost" denotes the local
+        # machine, and the path that follows is percent-encoded, e.g. the
+        # URI pathlib.Path.as_uri() produces for a name containing a space.
+        # Anything else after "file://" keeps its legacy meaning of a
+        # (possibly relative) literal path, e.g. "file://data[1].txt" or
+        # "file://~/file", so it is neither decoded nor reinterpreted.
+        authority, sep, rest = local_path.partition("/")
+        if local_path.startswith("/") or (sep and authority.lower() == "localhost"):
+            if authority.lower() == "localhost":
+                local_path = "/" + rest
+            local_path = urllib.parse.unquote(local_path, encoding="utf-8", errors="surrogateescape")
         if os.name == "nt" and local_path.startswith("/") and os.path.splitdrive(local_path[1:])[0]:
             local_path = local_path[1:]
     else:

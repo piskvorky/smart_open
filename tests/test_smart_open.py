@@ -575,6 +575,39 @@ def test_parse_uri_lowercases_only_the_scheme(uri, expected):
     assert smart_open.parse_uri(uri).uri_path == expected
 
 
+@pytest.mark.parametrize(
+    ("uri", "field", "expected"),
+    [
+        ("s3:/bucket/key", "bucket_id", "bucket"),
+        ("S3:/bucket/key", "key_id", "key"),
+        ("gs:/bucket/blob", "bucket_id", "bucket"),
+        ("azure:/container/blob", "container_id", "container"),
+        ("ftp:/host/path/file", "host", "host"),
+        ("ssh:/user@host/path/file", "host", "host"),
+        ("webhdfs:/host:8440/path/file", "uri", "webhdfs://host:8440/path/file"),
+        ("hdfs:/path/file", "uri_path", "/path/file"),
+        ("file:/tmp/x", "uri_path", "/tmp/x"),
+        ("FILE:/tmp/x", "uri_path", "/tmp/x"),
+    ],
+)
+def test_parse_uri_single_slash(uri, field, expected):
+    """Does the single-slash form parse like the ``://`` form, instead of shifting the authority into the path?"""
+    assert getattr(smart_open.parse_uri(uri), field) == expected
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows does not allow a colon in a file name")
+def test_open_single_slash_file_uri(tmp_path, monkeypatch):
+    """Does ``file:/abs/path`` open that path, not the relative ``file:/abs/path`` under the cwd?"""
+    path = tmp_path / "real.txt"
+    path.write_bytes(SAMPLE_BYTES)
+    planted = tmp_path / "file:" / str(path).lstrip("/")
+    planted.parent.mkdir(parents=True)
+    planted.write_bytes(b"planted")
+    monkeypatch.chdir(tmp_path)
+    with smart_open.open(f"file:{path}", "rb") as fin:
+        assert fin.read() == SAMPLE_BYTES
+
+
 @pytest.mark.parametrize("prefix", ["", "file://"])
 @pytest.mark.parametrize("name", ["data[1].txt", "data[1].txt.gz", "data\uff1a1.txt"])
 def test_local_file_name_invalid_as_url_host(tmp_path, monkeypatch, prefix, name):
@@ -587,6 +620,34 @@ def test_local_file_name_invalid_as_url_host(tmp_path, monkeypatch, prefix, name
         with smart_open.open(f"{prefix}{path}", "rb") as fin:
             assert fin.read() == SAMPLE_BYTES
         (tmp_path / name).unlink()
+
+
+def test_file_uri_localhost_and_percent_encoding(tmp_path, monkeypatch):
+    """RFC 8089 file URIs denote the same local file as the plain path."""
+    monkeypatch.chdir(tmp_path)
+    target = tmp_path / "real file#.txt"
+    target.write_bytes(SAMPLE_BYTES)
+    # the URI pathlib produces for this file, and its localhost form
+    for uri in (target.as_uri(), "file://localhost" + target.as_uri()[len("file://") :]):
+        assert smart_open.parse_uri(uri).uri_path == str(target)
+        with smart_open.open(uri, "rb") as fin:
+            assert fin.read() == SAMPLE_BYTES
+    # writing through the localhost form must not create a relative tree
+    out = tmp_path / "out file.txt"
+    with smart_open.open("file://LOCALHOST" + out.as_uri()[len("file://") :], "wb") as fout:
+        fout.write(SAMPLE_BYTES)
+    assert out.read_bytes() == SAMPLE_BYTES
+    assert not (tmp_path / "localhost").exists()
+    assert not (tmp_path / "LOCALHOST").exists()
+
+
+def test_file_uri_legacy_relative_path_is_literal(tmp_path, monkeypatch):
+    """A non-localhost authority keeps its legacy literal-path meaning."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "data%20dir").mkdir()
+    (tmp_path / "data%20dir" / "file.txt").write_bytes(SAMPLE_BYTES)
+    with smart_open.open("file://data%20dir/file.txt", "rb") as fin:
+        assert fin.read() == SAMPLE_BYTES
 
 
 class SmartOpenHttpTest(unittest.TestCase):

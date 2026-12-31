@@ -52,12 +52,56 @@ def _sniff_scheme(uri_as_string: str) -> str:
     return transport.NO_SCHEME
 
 
+# Schemes whose single-slash form carries a path, not an authority:
+# file:/tmp/x and hdfs:/path mean the same as file:///tmp/x and hdfs:///path.
+# For every other built-in scheme the first segment is the authority, so
+# s3:/bucket/key means s3://bucket/key.
+_PATH_SCHEMES = frozenset({"file", "hdfs", "viewfs"})
+_AUTHORITY_SCHEMES = frozenset(
+    {
+        "abfs",
+        "abfss",
+        "azure",
+        "ftp",
+        "ftps",
+        "gcs",
+        "gs",
+        "http",
+        "https",
+        "s3",
+        "s3a",
+        "s3n",
+        "scp",
+        "sftp",
+        "ssh",
+        "wasb",
+        "wasbs",
+        "webhdfs",
+    }
+)
+
+
 def _lower_scheme(uri_as_string: str) -> str:
-    """Lowercase the scheme, which is case-insensitive, so that a transport can compare it as a string."""
+    """Lowercase the scheme, which is case-insensitive, so that a transport can compare it as a string.
+
+    Also expand the single-slash form of a known scheme to the ``://`` form
+    the transports parse. Without this, ``s3:/bucket/key`` parses with an
+    empty bucket and ``bucket/key`` as the key, ``ftp:/host/path`` with no
+    host, and ``file:/tmp/x`` as the relative path ``file:/tmp/x`` instead
+    of ``/tmp/x``.
+    """
     scheme = _sniff_scheme(uri_as_string)
+    if not scheme or uri_as_string[: len(scheme)].lower() != scheme:
+        return uri_as_string
+    rest = uri_as_string[len(scheme) :]
+    if rest.startswith("://"):
+        return scheme + rest
+    if rest.startswith(":/") and not rest.startswith("://"):
+        if scheme in _PATH_SCHEMES:
+            return f"{scheme}://{rest[1:]}"
+        if scheme in _AUTHORITY_SCHEMES:
+            return f"{scheme}://{rest[2:]}"
     # without "://" it can be a local file name, e.g. File:name
-    if uri_as_string.lower().startswith(f"{scheme}://"):
-        return scheme + uri_as_string[len(scheme) :]
     return uri_as_string
 
 
