@@ -14,14 +14,23 @@ import smart_open.ftp
     [
         ("report#2.csv", "/dir/report#2.csv"),
         ("report?2.csv", "/dir/report?2.csv"),
-        ("report%232.csv", "/dir/report#2.csv"),
-        ("report%3F2.csv", "/dir/report?2.csv"),
+        ("report%232.csv", "/dir/report%232.csv"),
+        ("report%3F2.csv", "/dir/report%3F2.csv"),
     ],
 )
-def test_parse_uri_keeps_question_marks_and_hashes(scheme, name, expected):
-    """A question mark or a hash is part of the file name, raw or percent-encoded."""
+def test_parse_uri_keeps_question_marks_hashes_and_percent_signs(scheme, name, expected):
+    """A question mark, a hash or a percent sign is part of the file name."""
     parsed_uri = smart_open.ftp.parse_uri(f"{scheme}://user@host/dir/{name}")
     assert parsed_uri["uri_path"] == expected
+
+
+def test_percent_encoding(monkeypatch):
+    """Decode the user name and the password, and keep a percent sign in the path."""
+    connection = Mock()
+    monkeypatch.setattr(smart_open.ftp, "FTP", Mock(return_value=connection))
+    smart_open.open("ftp://user%3a:pass%40@host/dir/a%3Ab", "rb")
+    connection.login.assert_called_once_with("user:", "pass@")
+    connection.transfercmd.assert_called_once_with("RETR /dir/a%3Ab")
 
 
 @pytest.mark.parametrize("operation", ["connect", "login"])
