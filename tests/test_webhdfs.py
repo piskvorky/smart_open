@@ -6,10 +6,13 @@
 #
 
 import gc
+import http.server
 import sys
+import threading
 
 import pytest
 import responses
+import urllib3
 
 import smart_open.webhdfs
 
@@ -155,3 +158,76 @@ def test_timeout_applies_to_every_request(params):
     with smart_open.open("webhdfs://namenode:50070/file", "rb", transport_params=params) as fin:
         assert fin.read() == b"hello"
     assert [call.request.req_kwargs["timeout"] for call in responses.calls] == [params.get("timeout")] * 6
+
+
+@pytest.fixture(params=["content_length", "chunked", "invalid_chunk"])
+def interrupted_server(request, monkeypatch):
+    """Close the connection in the middle of the body, or send a chunk with an invalid size."""
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_GET(self):
+            self.send_response(200)
+            if request.param != "content_length":
+                self.send_header("Transfer-Encoding", "chunked")
+                body = b"5\r\nhello\r\n"  # without the last chunk, which is empty
+                if request.param == "invalid_chunk":
+                    body += b"-5\r\nhello\r\n"  # http.client raises ValueError
+            else:
+                self.send_header("Content-Length", "100")
+                body = b"hello"
+            self.end_headers()
+            self.wfile.write(body)
+            self.close_connection = True
+
+        def log_message(self, *args):
+            pass
+
+    monkeypatch.setenv("no_proxy", "127.0.0.1")  # a proxy from the environment cannot reach this server
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+    yield f"webhdfs://127.0.0.1:{server.server_port}/file"
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.mark.parametrize(
+    "read",
+    [
+        lambda r: r.read(),
+        lambda r: r.read(50),
+        lambda r: r.read1(50),
+        lambda r: r.readinto(bytearray(50)),
+        lambda r: r.readline(),
+    ],
+    ids=["all", "size", "read1", "readinto", "readline"],
+)
+def test_read_after_failed_read_raises(interrupted_server, read):
+    """Raise on reads after a broken response instead of reading as EOF."""
+    with smart_open.open(interrupted_server, "rb") as fin:
+        with pytest.raises((urllib3.exceptions.ProtocolError, ValueError)):
+            read(fin)
+        for _ in range(2):
+            with pytest.raises(OSError, match="open it again"):
+                read(fin)
+
+
+@pytest.mark.parametrize(
+    ("read", "error"),
+    [
+        (lambda r: r.read("5"), TypeError),
+        (lambda r: r.read(-5), ValueError),
+        (lambda r: r.read(2**63), OverflowError),
+        (lambda r: r.readinto(b""), TypeError),
+    ],
+    ids=["type", "value", "overflow", "readinto"],
+)
+@responses.activate
+def test_read_after_invalid_argument(read, error):
+    """Keep reading after a call with an invalid argument, which reads nothing."""
+    responses.add(responses.GET, "http://namenode:50070/webhdfs/v1/file", body=b"hello")
+    with smart_open.open("webhdfs://namenode:50070/file", "rb") as fin:
+        with pytest.raises(error):
+            read(fin)
+        assert fin.read() == b"hello"
