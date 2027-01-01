@@ -178,6 +178,21 @@ A valid mode that a transport does not support still raises `NotImplementedError
 `'rb+'`, `'wb+'` and `'ab+'` on a compressed file now raise `ValueError` for every URI, before the file is opened.
 Local and SSH files already raised it, but `'wb+'` emptied the file first.
 
+## UTF-16 and UTF-32 text starts with a byte order mark
+
+Tracked in [#1100](https://github.com/piskvorky/smart_open/pull/1100).
+If you do not write text with `encoding='utf-16'` or `encoding='utf-32'`, you need no change.
+smart_open left out the mark for most transports and compressed files, so reading the text back with the same encoding failed.
+If you write the mark yourself, remove that:
+
+```diff
+  with smart_open.open('s3://bucket/data.csv', 'w', encoding='utf-16') as fout:
+-     fout.write('\ufeff')
+      fout.write(text)
+```
+
+To write no mark, name the byte order, such as `encoding='utf-16-le'`.
+
 ## S3 `to_boto3()` removed
 
 Tracked in [#1069](https://github.com/piskvorky/smart_open/pull/1069).
