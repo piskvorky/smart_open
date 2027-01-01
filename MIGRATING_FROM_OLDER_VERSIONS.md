@@ -93,7 +93,7 @@ If you relied on a path relative to your HDFS home directory, write it out:
 ## SSH, FTP and WebHDFS paths are no longer percent decoded
 
 Tracked in [#1104](https://github.com/piskvorky/smart_open/pull/1104).
-User names and passwords still are.
+User names and passwords are still percent decoded, so keep writing `%40` for an `@` there.
 
 ```diff
 - fin = smart_open.open('sftp://user@host/my%20file.csv')
