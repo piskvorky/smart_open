@@ -90,6 +90,16 @@ If you relied on a path relative to your HDFS home directory, write it out:
 + fin = smart_open.open('hdfs:///user/alice/data/file.csv')
 ```
 
+## SSH, FTP and WebHDFS paths are no longer percent decoded
+
+Tracked in [#1104](https://github.com/piskvorky/smart_open/pull/1104).
+User names and passwords still are.
+
+```diff
+- fin = smart_open.open('sftp://user@host/my%20file.csv')
++ fin = smart_open.open('sftp://user@host/my file.csv')
+```
+
 ## WebHDFS does not upload the rest of a failed `with` block
 
 Tracked in [#1060](https://github.com/piskvorky/smart_open/pull/1060).
