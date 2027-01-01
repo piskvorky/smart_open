@@ -94,11 +94,12 @@ class SSHOpen(unittest.TestCase):
 
     @mock_ssh
     def test_percent_encoding(self, mock_connect, get_transp_mock):
-        """Percent encoding."""
-        smart_open.open("ssh://user%3a:pass%40@some-host/")
+        """Decode the user name and the password, and keep a percent sign in the path."""
+        smart_open.open("ssh://user%3a:pass%40@some-host/dir/a%3Ab")
         mock_connect.assert_called_with(
             "some-host", 22, username="user:", password="pass@"
         )  # fixture password kwarg
+        assert get_transp_mock().open_sftp_client().open.call_args.args == ("/dir/a%3Ab",)
 
     @mock_ssh
     def test_open_without_password(self, mock_connect, get_transp_mock):
@@ -467,12 +468,12 @@ class SSHOpen(unittest.TestCase):
     [
         ("report#2.csv", "/dir/report#2.csv"),
         ("report?2.csv", "/dir/report?2.csv"),
-        ("report%232.csv", "/dir/report#2.csv"),
-        ("report%3F2.csv", "/dir/report?2.csv"),
+        ("report%232.csv", "/dir/report%232.csv"),
+        ("report%3F2.csv", "/dir/report%3F2.csv"),
     ],
 )
-def test_parse_uri_keeps_question_marks_and_hashes(scheme, name, expected):
-    """A question mark or a hash is part of the file name, raw or percent-encoded."""
+def test_parse_uri_keeps_question_marks_hashes_and_percent_signs(scheme, name, expected):
+    """A question mark, a hash or a percent sign is part of the file name."""
     parsed_uri = smart_open.ssh.parse_uri(f"{scheme}://user@host/dir/{name}")
     assert parsed_uri["uri_path"] == expected
 

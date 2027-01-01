@@ -106,7 +106,7 @@ def open(
         msg = f"webhdfs support for mode {mode!r} not implemented"
         raise NotImplementedError(msg)
 
-    fobj.name = posixpath.basename(urllib.parse.urlsplit(http_uri).path)
+    fobj.name = posixpath.basename(urllib.parse.unquote(urllib.parse.urlsplit(http_uri).path))
     return fobj
 
 
@@ -136,7 +136,8 @@ def _convert_to_http_uri(webhdfs_url: str) -> str:
             + urllib.parse.quote(urllib.parse.unquote(split_uri.username))
         )
 
-    http_uri = urllib.parse.urlunsplit(("http", netloc, "/webhdfs/v1" + split_uri.path, query, ""))
+    path = split_uri.path.replace("%", "%25")  # part of the name, and the server decodes the path
+    http_uri = urllib.parse.urlunsplit(("http", netloc, "/webhdfs/v1" + path, query, ""))
     return http_uri.replace("#", "%23")  # WebHDFS URIs have no fragment
 
 

@@ -135,7 +135,7 @@ def parse_uri(uri_as_string: str) -> _SSHUri:
     assert split_uri.scheme in SCHEMES  # noqa: S101  # internal precondition; misuse should crash loudly
     return {
         "scheme": split_uri.scheme,
-        "uri_path": _unquote(split_uri.path),
+        "uri_path": split_uri.path,
         "user": _unquote(split_uri.username),
         "host": split_uri.hostname,
         "port": int(split_uri.port) if split_uri.port else None,

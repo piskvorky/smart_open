@@ -22,10 +22,10 @@ import smart_open.webhdfs
     [
         "webhdfs://namenode:50070/../../jmx",
         "webhdfs://namenode:50070/a/../../../conf",
-        "webhdfs://namenode:50070/%2e%2e/%2e%2e/jmx",
-        "webhdfs://namenode:50070/a/..%2f..%2fjmx",
         "webhdfs://namenode:50070/..;param/..;param/jmx",
         "http://namenode:50070/webhdfs/v1/../../jmx",
+        "http://namenode:50070/webhdfs/v1/%2e%2e/%2e%2e/jmx",
+        "http://namenode:50070/webhdfs/v1/a/..%2f..%2fjmx",
     ],
 )
 @pytest.mark.parametrize("mode", ["rb", "wb"])
@@ -95,6 +95,26 @@ def test_allows_paths_and_parameters_that_stay_put(uri, url):
 def test_convert_to_http_uri(webhdfs_uri, http_uri):
     """Move the username to the query, and keep the host, path and query."""
     assert smart_open.webhdfs._convert_to_http_uri(webhdfs_uri) == http_uri
+
+
+@pytest.mark.parametrize(
+    ("name", "sent"),
+    [
+        ("a%3Ab", "a%253Ab"),
+        ("a%b", "a%25b"),
+        ("..%2f..%2fjmx", "..%252f..%252fjmx"),
+        ("%2e%2e", "%252e%252e"),
+    ],
+)
+@responses.activate
+def test_percent_sign_is_part_of_the_name(name, sent):
+    """Escape a percent sign, so the name that the server decodes is the one in the URI."""
+    responses.add(responses.GET, f"http://namenode:50070/webhdfs/v1/dir/{sent}", body=b"hello")
+    with smart_open.webhdfs.open(f"webhdfs://namenode:50070/dir/{name}?a=%23", "rb") as fin:
+        assert responses.calls[0].request.url == (
+            f"http://namenode:50070/webhdfs/v1/dir/{sent}?a=%23&op=OPEN&offset=0"
+        )
+        assert fin.name == name
 
 
 @responses.activate
