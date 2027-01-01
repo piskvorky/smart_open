@@ -100,6 +100,9 @@ User names and passwords still are.
 + fin = smart_open.open('sftp://user@host/my file.csv')
 ```
 
+Writing to an encoded path raises no error, but creates a file with that literal name.
+A WebHDFS file name with a `?` no longer fits in a `webhdfs://` URI, so open it with `smart_open.webhdfs.open('http://host:port/webhdfs/v1/report%3F2.csv', 'rb')`.
+
 ## WebHDFS does not upload the rest of a failed `with` block
 
 Tracked in [#1060](https://github.com/piskvorky/smart_open/pull/1060).
