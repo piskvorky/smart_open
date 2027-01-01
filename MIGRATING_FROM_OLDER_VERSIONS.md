@@ -93,7 +93,11 @@ If you relied on a path relative to your HDFS home directory, write it out:
 ## SSH, FTP and WebHDFS paths are no longer percent decoded
 
 Tracked in [#1104](https://github.com/piskvorky/smart_open/pull/1104).
+Paths without a percent sign need no change.
+smart_open used to percent decode the path in SSH, FTP and WebHDFS URIs, so `my%20file.csv` opened the file `my file.csv`.
+Now it opens the file `my%20file.csv`, as S3, GCS, Azure and local paths already do.
 User names and passwords are still percent decoded, so keep writing `%40` for an `@` there.
+If you encode the path, pass the plain name instead:
 
 ```diff
 - fin = smart_open.open('sftp://user@host/my%20file.csv')
@@ -195,7 +199,8 @@ Local and SSH files already raised it, but `'wb+'` emptied the file first.
 
 Tracked in [#1100](https://github.com/piskvorky/smart_open/pull/1100).
 If you do not write text with `encoding='utf-16'` or `encoding='utf-32'`, you need no change.
-smart_open left out the mark for most transports and compressed files, so reading the text back with the same encoding failed.
+smart_open used to leave out the byte order mark for most transports and compressed files, so reading the text back with the same encoding failed.
+Now it writes the mark at the start of the file.
 If you write the mark yourself, remove that:
 
 ```diff
