@@ -389,6 +389,46 @@ def test_failed_open_releases_response():
     assert responses.calls[-1].response.raw.closed
 
 
+SECRET_URL = "http://user:hunter2@localhost:8080/file?sig=hunter3"
+
+
+@responses.activate
+def test_failed_open_hides_url_credentials():
+    """The message names the file, but not the password and signature in its URL."""
+    responses.add(responses.GET, SECRET_URL, status=404)
+    with pytest.raises(requests.HTTPError, match="404") as excinfo:
+        smart_open.open(SECRET_URL, "rb")
+    assert str(excinfo.value).endswith("Not Found for url: http://localhost:8080/file")
+    assert excinfo.value.response.url == SECRET_URL  # still there for callers that need it
+
+
+@responses.activate
+def test_failed_open_hides_redirect_credentials():
+    """The message is also clean when a redirect added the signature."""
+    responses.add(responses.GET, URL, status=302, headers={"Location": SECRET_URL})
+    responses.add(responses.GET, SECRET_URL, status=403)
+    with pytest.raises(requests.HTTPError, match="403") as excinfo:
+        smart_open.open(URL, "rb")
+    assert "http://localhost:8080/file" in str(excinfo.value)
+    assert "hunter" not in str(excinfo.value)
+
+
+@pytest.mark.parametrize("status", [412, 503])
+@responses.activate
+def test_failed_seek_hides_url_credentials(status):
+    """Neither the failed seek nor the read after it repeats the password and signature."""
+    responses.add(responses.GET, SECRET_URL, body=BYTES)
+    responses.add(responses.GET, SECRET_URL, status=status)
+    with smart_open.http.SeekableBufferedInputBase(SECRET_URL) as reader:
+        with pytest.raises(requests.HTTPError, match=str(status)) as seek_error:
+            reader.seek(10)
+        with pytest.raises(OSError, match="earlier request") as read_error:
+            reader.read()
+    for excinfo in (seek_error, read_error):
+        assert "http://localhost:8080/file" in str(excinfo.value)
+        assert "hunter" not in str(excinfo.value)
+
+
 @pytest.mark.parametrize("offset", [10, len(BYTES)])
 @responses.activate
 def test_seek_releases_response(offset):

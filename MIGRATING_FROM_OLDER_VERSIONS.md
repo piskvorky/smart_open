@@ -162,6 +162,13 @@ To retry from the last byte returned, seek first:
 
 If the server does not support range requests, open the URL again.
 
+## WebHDFS reads keep raising after a failed read
+
+Tracked in [#1103](https://github.com/piskvorky/smart_open/pull/1103).
+If you do not catch errors from reads, you need no change.
+As with HTTP, reading on after a failed read could return `b""` as if the file had ended.
+Now every later read raises `OSError`. WebHDFS streams cannot seek, so open the URI again to retry.
+
 ## An invalid mode raises `ValueError`
 
 Tracked in [#1072](https://github.com/piskvorky/smart_open/pull/1072) and [#1076](https://github.com/piskvorky/smart_open/pull/1076).

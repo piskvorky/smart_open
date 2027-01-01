@@ -140,6 +140,39 @@ def _convert_to_http_uri(webhdfs_url: str) -> str:
     return http_uri.replace("#", "%23")  # WebHDFS URIs have no fragment
 
 
+class _ResponseReader(io.RawIOBase):
+    """Read the body of a response, and remember a failed read, because a broken response reads as EOF."""
+
+    def __init__(self, response: requests.Response) -> None:
+        self._raw = response.raw
+        self.failed = False
+
+    def close(self) -> None:
+        """Close the response and this stream."""
+        self._raw.close()
+        super().close()
+
+    def readable(self) -> bool:
+        """Return True if the stream can be read from."""
+        return True
+
+    def readinto(self, b: WriteableBuffer) -> int:
+        """Read up to ``len(b)`` bytes into `b` and return the number of bytes read."""
+        try:
+            return self._raw.readinto(b)
+        except BaseException:
+            self.failed = True
+            raise
+
+    def readall(self) -> bytes:
+        """Read all remaining bytes."""
+        try:
+            return self._raw.read()
+        except BaseException:
+            self.failed = True
+            raise
+
+
 class BufferedInputBase(io.BufferedIOBase):
     """Buffered WebHDFS reader implementing the `io.BufferedIOBase` interface."""
 
@@ -160,8 +193,8 @@ class BufferedInputBase(io.BufferedIOBase):
         )
         if self._response.status_code != httplib.OK:
             raise WebHdfsException.from_response(self._response)
-        self._response.raw.auto_close = False  # else urllib3 closes at EOF and BufferedReader raises
-        self._reader = io.BufferedReader(self._response.raw)
+        self._raw = _ResponseReader(self._response)
+        self._reader = io.BufferedReader(self._raw)
 
     #
     # Override some methods from io.IOBase.
@@ -206,6 +239,9 @@ class BufferedInputBase(io.BufferedIOBase):
     def _open_reader(self) -> io.BufferedReader:
         self._checkClosed()
         assert self._reader is not None  # noqa: S101  # not closed implies _reader is set
+        if self._raw.failed:
+            msg = "an earlier read of this WebHDFS file failed, open it again to retry"
+            raise OSError(msg)
         return self._reader
 
 

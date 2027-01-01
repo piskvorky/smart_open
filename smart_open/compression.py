@@ -114,6 +114,9 @@ def _handle_zstd(file_obj: IO[bytes], mode: str, **kwargs: Any) -> IO[Any]:
     # dynamic **kwargs cannot be matched against zstd.open()'s overloads, so go through Any
     zstd_open: Any = zstd.open
     result = zstd_open(file_obj, mode=mode, **kwargs)
+    if mode in ("w", "wb"):
+        # otherwise closing writes no frame when nothing was written, and reading that raises EOFError
+        result.write(b"")
     return _maybe_wrap_buffered(result, mode)
 
 
