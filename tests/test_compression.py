@@ -100,6 +100,17 @@ def test_write_nothing(tmp_path, extension):
 
 
 @pytest.mark.parametrize("extension", [".bz2", ".gz", ".lz4", ".xz", ".zst"])
+def test_compression_wrapper_text_mode(extension):
+    """The wrapper also takes a text mode, which smart_open.open never passes to it."""
+    fileobj = io.BytesIO()
+    with smart_open.compression.compression_wrapper(fileobj, "wt", extension) as fout:
+        fout.write("hello")
+    fileobj.seek(0)
+    with smart_open.compression.compression_wrapper(fileobj, "rt", extension) as fin:
+        assert fin.read() == "hello"
+
+
+@pytest.mark.parametrize("extension", [".bz2", ".gz", ".lz4", ".xz", ".zst"])
 def test_text_write_keeps_data_when_block_raises(extension, tmp_path):
     """Finish the compressed stream on error, as binary mode does."""
     path = tmp_path / f"file{extension}"
