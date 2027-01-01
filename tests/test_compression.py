@@ -88,6 +88,29 @@ def test_open_explicit_compression_case_insensitive(compression, tmp_path):
 
 
 @pytest.mark.parametrize("extension", [".bz2", ".gz", ".lz4", ".xz", ".zst"])
+def test_write_nothing(tmp_path, extension):
+    """A compressed file closed without writing to it should be readable, and empty."""
+    path = tmp_path / f"empty{extension}"
+
+    with smart_open.open(path, "wb"):
+        pass
+
+    with smart_open.open(path, "rb") as fin:
+        assert fin.read() == b""
+
+
+@pytest.mark.parametrize("extension", [".bz2", ".gz", ".lz4", ".xz", ".zst"])
+def test_compression_wrapper_text_mode(extension):
+    """The wrapper also takes a text mode, which smart_open.open never passes to it."""
+    fileobj = io.BytesIO()
+    with smart_open.compression.compression_wrapper(fileobj, "wt", extension) as fout:
+        fout.write("hello")
+    fileobj.seek(0)
+    with smart_open.compression.compression_wrapper(fileobj, "rt", extension) as fin:
+        assert fin.read() == "hello"
+
+
+@pytest.mark.parametrize("extension", [".bz2", ".gz", ".lz4", ".xz", ".zst"])
 def test_text_write_keeps_data_when_block_raises(extension, tmp_path):
     """Finish the compressed stream on error, as binary mode does."""
     path = tmp_path / f"file{extension}"
