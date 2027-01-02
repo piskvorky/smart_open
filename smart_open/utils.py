@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import inspect
 import io
 import logging
@@ -18,7 +19,7 @@ from typing import IO, TYPE_CHECKING, Any, cast
 import wrapt
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
     from types import TracebackType
 
 logger = logging.getLogger(__name__)
@@ -155,6 +156,33 @@ def safe_urlsplit(url: str) -> urllib.parse.SplitResult:
 
     path = sr.path.replace(placeholder, "?")
     return urllib.parse.SplitResult(sr.scheme, sr.netloc, path, "", "")
+
+
+def url_for_message(url: str) -> str:
+    """Return the URL without its userinfo and query, which can carry passwords, tokens and signatures."""
+    split_url = urllib.parse.urlsplit(url)
+    netloc = split_url.netloc.rpartition("@")[2]
+    return urllib.parse.urlunsplit((split_url.scheme, netloc, split_url.path, "", ""))
+
+
+@contextlib.contextmanager
+def hide_url_credentials() -> Iterator[None]:
+    """Remove the query from the URL in the message of a connection error of requests, also in its traceback.
+
+    The message is that of the urllib3 error which requests wraps and chains, so this changes that error.
+    """
+    import requests
+    import urllib3
+
+    try:
+        yield
+    except requests.RequestException as err:
+        cause = err.args[0] if err.args else None
+        if isinstance(cause, urllib3.exceptions.MaxRetryError) and cause.url:
+            url = url_for_message(cause.url)
+            cause.args = (str(cause).replace(cause.url, url),)
+            cause.url = url  # unpickling makes the message from it again
+        raise
 
 
 class TextIOWrapper(io.TextIOWrapper):

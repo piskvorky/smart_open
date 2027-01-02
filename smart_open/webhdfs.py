@@ -51,7 +51,8 @@ def _validate_http_uri(uri: str) -> None:
     """Reject ``..`` segments, which requests resolves out of ``/webhdfs/v1``, and parameters smart_open sets."""
     split_uri = urllib.parse.urlsplit(uri)
     if any(segment.partition(";")[0] == ".." for segment in urllib.parse.unquote(split_uri.path).split("/")):
-        msg = f"invalid WebHDFS path (parent directory reference not allowed): {uri!r}"
+        url = smart_open.utils.url_for_message(uri)
+        msg = f"invalid WebHDFS path (parent directory reference not allowed): {url!r}"
         raise ValueError(msg)
     for key, _ in urllib.parse.parse_qsl(split_uri.query, keep_blank_values=True):
         if key.lower() in _RESERVED_PARAMS:
@@ -180,6 +181,7 @@ class BufferedInputBase(io.BufferedIOBase):
     name: str
     _reader: io.BufferedReader | None = None  # so `closed` works if __init__ fails and __del__ runs
 
+    @smart_open.utils.hide_url_credentials()
     def __init__(self, uri: str, timeout: float | None = None) -> None:
         _validate_http_uri(uri)
         self._uri = uri
@@ -262,6 +264,7 @@ class BufferedOutputBase(io.BufferedIOBase):
 
     name: str
 
+    @smart_open.utils.hide_url_credentials()
     def __init__(self, uri: str, min_part_size: int = MIN_PART_SIZE, timeout: float | None = None) -> None:
         self.lines: list[bytes] = []  # first, so `close` works if __init__ fails and __del__ runs
         _validate_http_uri(uri)
@@ -293,6 +296,7 @@ class BufferedOutputBase(io.BufferedIOBase):
     #
     # io.BufferedIOBase methods.
     #
+    @smart_open.utils.hide_url_credentials()
     def _upload(self, data: bytes) -> None:
         payload = {"op": "APPEND"}
         init_response = requests.post(self._uri, params=payload, allow_redirects=False, timeout=self.timeout)
