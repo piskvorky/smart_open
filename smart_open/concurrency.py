@@ -19,7 +19,7 @@ from concurrent.futures import ThreadPoolExecutor as _ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator
+    from collections.abc import Callable, Generator, Iterable
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +33,7 @@ class ThreadPoolExecutor(_ThreadPoolExecutor):
         *iterables: Iterable[Any],
         timeout: float | None = None,
         queued_tasks_per_worker: int = 2,
-    ) -> Iterator[Any]:
+    ) -> Generator[Any, None, None]:
         """Ordered imap that consumes iterables just-in-time.
 
         References:
@@ -66,12 +66,19 @@ class ThreadPoolExecutor(_ThreadPoolExecutor):
 
         def get() -> Any:
             """Block until the next task is done and return the result."""
-            return popleft().result(timeout)
+            result = futures[0].result(timeout)  # removed only when done, so a timeout cancels it too
+            popleft()
+            return result
 
-        for args in zip(*iterables, strict=False):
-            append(submit(fn, *args))
-            if len(futures) == maxlen:
+        try:
+            for args in zip(*iterables, strict=False):
+                append(submit(fn, *args))
+                if len(futures) == maxlen:
+                    yield get()
+
+            while futures:
                 yield get()
-
-        while futures:
-            yield get()
+        finally:
+            # do not run the queued tasks when the caller stops early or a task fails
+            for future in futures:
+                future.cancel()

@@ -13,6 +13,7 @@ import random
 import re
 import sys
 import tempfile
+import threading
 import unittest
 import warnings
 from collections import defaultdict
@@ -34,6 +35,7 @@ except ImportError:
     from moto import mock_aws as mock_s3
 
 import smart_open
+import smart_open.concurrency
 import smart_open.s3
 
 # To reduce spurious errors due to S3's eventually-consistent behavior
@@ -1307,6 +1309,32 @@ class IterBucketTest(unittest.TestCase):
             pytest.raises(botocore.exceptions.ClientError),
         ):
             list(smart_open.s3.iter_bucket(BUCKET_NAME))
+
+    def test_iter_bucket_break_cancels_queued_downloads(self):
+        """Leaving the loop early does not download the keys that are still queued."""
+        populate_bucket()
+        downloaded = []
+        release = threading.Event()
+        real_shutdown = smart_open.concurrency.ThreadPoolExecutor.shutdown
+
+        def download(*args, **kwargs):  # noqa: ARG001  # unused fn arg in fixture
+            if kwargs["key_name"] != "key_0":
+                release.wait(timeout=10)  # keep the only worker busy, so key_2 stays queued
+            downloaded.append(kwargs["key_name"])
+            return b"bytes"
+
+        def shutdown(*args, **kwargs):
+            release.set()
+            return real_shutdown(*args, **kwargs)
+
+        with (
+            mock.patch("smart_open.s3._download_fileobj", side_effect=download),
+            mock.patch("smart_open.concurrency.ThreadPoolExecutor.shutdown", shutdown),
+        ):
+            for key, _ in smart_open.s3.iter_bucket(BUCKET_NAME, workers=1):
+                assert key == "key_0"
+                break
+        assert "key_2" not in downloaded
 
     def test_accepts_boto3_bucket(self):
         """Accepts boto3 bucket."""
