@@ -1497,8 +1497,11 @@ def iter_bucket(  # noqa: PLR0913  # legacy public API; refactor in a dedicated 
     # Limit the iterator ('infinite' iterators are supported, key_limit=None is supported)
     key_iterator = itertools.islice(key_iterator, key_limit)
 
-    with smart_open.concurrency.ThreadPoolExecutor(workers) as executor:
-        result_iterator = executor.imap(download_key, key_iterator)
+    # Close the iterator before the executor, which waits for all downloads that are not cancelled
+    with (
+        smart_open.concurrency.ThreadPoolExecutor(workers) as executor,
+        contextlib.closing(executor.imap(download_key, key_iterator)) as result_iterator,
+    ):
         for key_no, (key, content) in enumerate(result_iterator, start=1):
             # Skip deleted objects (404 responses)
             if key is None:
