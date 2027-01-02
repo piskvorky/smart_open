@@ -8,8 +8,11 @@ import functools
 import gzip
 import http.server
 import io
+import pickle
 import re
+import socket
 import threading
+import traceback
 import unittest
 
 import pytest
@@ -427,6 +430,83 @@ def test_failed_seek_hides_url_credentials(status):
     for excinfo in (seek_error, read_error):
         assert "http://localhost:8080/file" in str(excinfo.value)
         assert "hunter" not in str(excinfo.value)
+
+
+@pytest.fixture
+def refused_url(monkeypatch):
+    """Return a URL with a signature, on a port that refuses connections."""
+    monkeypatch.setenv("no_proxy", "127.0.0.1")  # a proxy from the environment would answer instead
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]  # nothing listens on it after the block
+    return f"http://127.0.0.1:{port}/file?sig=hunter3"
+
+
+def assert_hides_query(excinfo):
+    """Neither the message nor the errors chained to it show the query, but the request still has it."""
+    assert "/file (Caused by" in str(excinfo.value)
+    assert "hunter" not in "".join(traceback.format_exception(excinfo.value))
+    assert "hunter" in excinfo.value.request.url
+
+
+def test_refused_open_hides_url_credentials(refused_url):
+    """The message names the file, but not the signature in its URL."""
+    with pytest.raises(requests.ConnectionError) as excinfo:
+        smart_open.open(refused_url, "rb")
+    assert_hides_query(excinfo)
+
+
+def test_pickled_error_hides_url_credentials(refused_url):
+    """The message stays clean when a worker process sends the error to its parent."""
+    with pytest.raises(requests.ConnectionError) as excinfo:
+        smart_open.open(refused_url, "rb")
+    message = str(pickle.loads(pickle.dumps(excinfo.value)))  # noqa: S301  # our own pickle
+    assert "with url: /file" in message
+    assert "hunter" not in message
+
+
+@responses.activate
+def test_refused_redirect_hides_url_credentials(refused_url):
+    """The message is also clean when a redirect added the signature."""
+    responses.add(responses.GET, URL, status=302, headers={"Location": refused_url})
+    responses.add_passthru(refused_url)
+    with pytest.raises(requests.ConnectionError) as excinfo:
+        smart_open.open(URL, "rb")
+    assert_hides_query(excinfo)
+
+
+def test_refused_seek_hides_url_credentials(refused_url):
+    """The message of a failed seek does not repeat the signature."""
+    with responses.RequestsMock() as mock:
+        mock.add(responses.GET, refused_url, body=BYTES)
+        reader = smart_open.http.SeekableBufferedInputBase(refused_url)
+    with pytest.raises(requests.ConnectionError) as excinfo:
+        reader.seek(10)
+    assert_hides_query(excinfo)
+
+
+@responses.activate
+def test_exhausted_retries_hide_url_credentials():
+    """The message of a session that retries on a status does not show the signature either."""
+    responses.add(responses.GET, SECRET_URL, status=503)
+    session = requests.Session()
+    retries = urllib3.Retry(1, status_forcelist=[503])
+    session.mount("http://", requests.adapters.HTTPAdapter(max_retries=retries))
+    with pytest.raises(requests.exceptions.RetryError, match="too many 503") as excinfo:
+        smart_open.open(SECRET_URL, "rb", transport_params={"session": session})
+    assert_hides_query(excinfo)
+
+
+@pytest.mark.parametrize("args", [(), ("no route",), (OSError("no route"),)])
+@responses.activate
+def test_other_connection_error_is_unchanged(args):
+    """An error that does not wrap one of urllib3, from a custom session for instance, is raised as it is."""
+    error = requests.ConnectionError(*args)
+    responses.add(responses.GET, URL, body=error)
+    with pytest.raises(requests.ConnectionError) as excinfo:
+        smart_open.open(URL, "rb")
+    assert excinfo.value is error
+    assert error.args == args
 
 
 @pytest.mark.parametrize("offset", [10, len(BYTES)])

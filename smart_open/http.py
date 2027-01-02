@@ -69,19 +69,12 @@ def _satisfied_range(content_range: str, start: int) -> tuple[int, int | None] |
     return end, total
 
 
-def _url_for_message(url: str) -> str:
-    """Return the URL without its userinfo and query, which can carry passwords, tokens and signatures."""
-    split_url = urllib.parse.urlsplit(url)
-    netloc = split_url.netloc.rpartition("@")[2]
-    return urllib.parse.urlunsplit((split_url.scheme, netloc, split_url.path, "", ""))
-
-
 def _raise_for_status(response: requests.Response) -> None:
     """Raise the HTTPError of requests, without the credentials that its message repeats from the URL."""
     try:
         response.raise_for_status()
     except requests.HTTPError as err:
-        err.args = (str(err).replace(response.url, _url_for_message(response.url)),)
+        err.args = (str(err).replace(response.url, smart_open.utils.url_for_message(response.url)),)
         raise
 
 
@@ -174,6 +167,7 @@ class BufferedInputBase(io.BufferedIOBase):
     response: requests.Response | None = None
     _read_buffer: bytebuffer.ByteBuffer | None = None  # so `closed` works if __init__ fails and __del__ runs
 
+    @smart_open.utils.hide_url_credentials()
     def __init__(  # noqa: PLR0913  # legacy public API; refactor in a dedicated PR
         self,
         url: str,
@@ -273,7 +267,7 @@ class BufferedInputBase(io.BufferedIOBase):
 
     def _check_failed(self) -> None:
         if self._failed:
-            url = _url_for_message(self.url)
+            url = smart_open.utils.url_for_message(self.url)
             msg = f"an earlier request for {url} failed, seek to retry or open it again"
             raise OSError(msg)
 
@@ -480,7 +474,7 @@ class SeekableBufferedInputBase(BufferedInputBase):
             return response
         response.close()
         if response.status_code == requests.codes.precondition_failed:
-            url = _url_for_message(self.url)
+            url = smart_open.utils.url_for_message(self.url)
             msg = f"412 Precondition Failed: {url} changed since it was opened, send If-Match: * to read regardless"
             raise requests.HTTPError(msg, response=response)
         # past EOF of a stream of unknown length, which reads as EOF like io
@@ -509,6 +503,7 @@ class SeekableBufferedInputBase(BufferedInputBase):
         self._failed = False
         return self.response is not None
 
+    @smart_open.utils.hide_url_credentials()
     def _partial_request(self, start_pos: int | None = None) -> requests.Response:
         headers = {**self._precondition, **self.headers}
         if start_pos is not None:

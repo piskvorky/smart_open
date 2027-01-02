@@ -7,10 +7,13 @@
 
 import gc
 import http.server
+import socket
 import sys
 import threading
+import traceback
 
 import pytest
+import requests
 import responses
 import urllib3
 
@@ -35,6 +38,14 @@ def test_rejects_parent_directory_traversal(uri, mode):
     with pytest.raises(ValueError, match="parent directory reference not allowed"):
         smart_open.webhdfs.open(uri, mode)
     assert not responses.calls
+
+
+@pytest.mark.parametrize("mode", ["rb", "wb"])
+def test_rejected_path_hides_token(mode):
+    """The message names the path, but not the delegation token in the query."""
+    with pytest.raises(ValueError, match="parent directory reference not allowed") as excinfo:
+        smart_open.webhdfs.open("webhdfs://namenode:50070/../file?delegation=hunter2", mode)
+    assert str(excinfo.value).endswith("'http://namenode:50070/webhdfs/v1/../file'")
 
 
 @pytest.mark.parametrize(
@@ -178,6 +189,66 @@ def test_timeout_applies_to_every_request(params):
     with smart_open.open("webhdfs://namenode:50070/file", "rb", transport_params=params) as fin:
         assert fin.read() == b"hello"
     assert [call.request.req_kwargs["timeout"] for call in responses.calls] == [params.get("timeout")] * 6
+
+
+@pytest.fixture
+def refused_host(monkeypatch):
+    """Return the host and port of a server that refuses connections."""
+    monkeypatch.setenv("no_proxy", "127.0.0.1")  # a proxy from the environment would answer instead
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]  # nothing listens on it after the block
+    return f"127.0.0.1:{port}"
+
+
+def assert_hides_token(excinfo):
+    """Neither the message nor the errors chained to it show the token, but the request still has it."""
+    assert "with url: /webhdfs/v1/file (Caused by" in str(excinfo.value)
+    assert "hunter" not in "".join(traceback.format_exception(excinfo.value))
+    assert "hunter" in excinfo.value.request.url
+
+
+@pytest.mark.parametrize("mode", ["rb", "wb"])
+def test_refused_namenode_hides_token(refused_host, mode):
+    """The message names the file, but not the delegation token in its URI."""
+    uri = f"webhdfs://{refused_host}/file?delegation=hunter2"  # the traceback shows the line of the call
+    with pytest.raises(requests.ConnectionError) as excinfo:
+        smart_open.open(uri, mode)
+    assert_hides_token(excinfo)
+
+
+@pytest.mark.parametrize("mode", ["rb", "wb"])
+@responses.activate
+def test_refused_datanode_hides_token(refused_host, mode):
+    """The message is also clean when the redirect of the namenode added the token."""
+    datanode = f"http://{refused_host}/webhdfs/v1/file?delegation=hunter2"
+    for method in (responses.GET, responses.PUT):
+        responses.add(
+            method, "http://namenode:50070/webhdfs/v1/file", status=307, headers={"location": datanode}
+        )
+    responses.add_passthru(datanode)
+    with pytest.raises(requests.ConnectionError) as excinfo:
+        smart_open.open("webhdfs://namenode:50070/file", mode)
+    assert_hides_token(excinfo)
+
+
+@pytest.mark.parametrize("redirected", [False, True], ids=["namenode", "datanode"])
+@responses.activate
+def test_refused_append_hides_token(refused_host, redirected):
+    """The message of a failed upload does not show the token, whichever of its requests failed."""
+    namenode, datanode = "http://namenode:50070/webhdfs/v1/file", "http://datanode:50075/webhdfs/v1/file"
+    refused = f"http://{refused_host}/webhdfs/v1/file"
+    responses.add(responses.PUT, namenode, status=307, headers={"location": datanode})
+    responses.add(responses.PUT, datanode, status=201)
+    responses.add(responses.POST, namenode, status=307, headers={"location": f"{refused}?delegation=hunter2"})
+    responses.add_passthru(refused)
+    fout = smart_open.webhdfs.open(namenode, "wb")
+    fout.write(b"hello")
+    if not redirected:
+        fout._uri = f"{refused}?delegation=hunter2"
+    with pytest.raises(requests.ConnectionError) as excinfo:
+        fout.close()
+    assert_hides_token(excinfo)
 
 
 @pytest.fixture(params=["content_length", "chunked", "invalid_chunk"])
